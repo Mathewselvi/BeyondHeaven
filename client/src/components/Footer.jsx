@@ -30,18 +30,21 @@ const Footer = () => {
                     <ul className="space-y-3 text-gray-400 text-sm">
                         <li className="flex items-center gap-2">
                             <MapPin size={16} className="text-primary" />
-                            <span>Ottamaram, Munnar - Bison Valley Road, Munnar, Kerala 685565</span>
+                            <span>Beyond Heaven Resort, 123 Paradise Road, Munnar, Kerala 685612</span>
                         </li>
                         <li className="flex items-center gap-2">
                             <Phone size={16} className="text-primary" />
-                            <a href="tel:+919946182774" className="hover:text-white transition-colors">+91 99461 82774</a>
+                            <a href="tel:+919633035175" className="hover:text-white transition-colors">+91 96330 35175</a>
                         </li>
                         <li className="flex items-center gap-3 ml-6">
-                            <a href="tel:+916282097720" className="hover:text-white transition-colors">+91 62820 97720</a>
+                            <a href="tel:+911234567890" className="hover:text-white transition-colors">+91 12345 67890</a>
                         </li>
                         <li className="flex items-center gap-2">
                             <Mail size={16} className="text-primary" />
-                            <a href="mailto:thebeyondheaven@gmail.com" className="hover:text-white transition-colors">thebeyondheaven@gmail.com</a>
+                            <a href="mailto:contact@beyondheaven.com" className="hover:text-white transition-colors">contact@beyondheaven.com</a>
+                        </li>
+                        <li className="flex items-center gap-3 ml-6">
+                            <a href="mailto:reservations@beyondheaven.com" className="hover:text-white transition-colors">reservations@beyondheaven.com</a>
                         </li>
                     </ul>
                 </div>
@@ -58,7 +61,7 @@ const Footer = () => {
                             <Instagram size={18} />
                         </a>
                         <a
-                            href="https://wa.me/919946182774"
+                            href="https://wa.me/919633035175"
                             target="_blank"
                             rel="noopener noreferrer"
                             className="w-10 h-10 rounded-full border border-white/20 flex items-center justify-center hover:bg-green-600 hover:border-green-600 transition-all"

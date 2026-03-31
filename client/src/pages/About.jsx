@@ -257,7 +257,7 @@ const About = () => {
                     <MapPin className="mx-auto mb-6 text-primary animate-bounce" size={40} />
                     <h2 className="text-4xl md:text-6xl font-serif mb-8">Find Your Way Home</h2>
                     <p className="max-w-2xl mx-auto text-xl font-light mb-12 opacity-90">
-                        Located at Ottamaram, along the scenic Munnar - Bison Valley Road, Munnar, Kerala 685565.
+                        Located at Beyond Heaven Resort, 123 Paradise Road, Munnar, Kerala 685612.
                     </p>
                     <button
                         onClick={() => setShowMap(true)}

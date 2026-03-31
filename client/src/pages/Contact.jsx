@@ -75,9 +75,9 @@ const Contact = () => {
                                 <div>
                                     <h3 className="text-lg font-medium text-secondary mb-1">Our Location</h3>
                                     <p className="text-gray-600 leading-relaxed">
-                                        Beyond Heaven, Ottamaram,<br />
-                                        Munnar - Bison Valley Road,<br />
-                                        Munnar, Kerala 685565
+                                        Beyond Heaven Resort,<br />
+                                        123 Paradise Road,<br />
+                                        Munnar, Kerala 685612
                                     </p>
                                 </div>
                             </div>
@@ -89,10 +89,10 @@ const Contact = () => {
                                 <div>
                                     <h3 className="text-lg font-medium text-secondary mb-1">Phone Number</h3>
                                     <p className="text-gray-600">
-                                        <a href="tel:+919946182774" className="hover:text-primary transition-colors">+91 99461 82774</a>
+                                        <a href="tel:+919633035175" className="hover:text-primary transition-colors">+91 96330 35175</a>
                                     </p>
                                     <p className="text-gray-600">
-                                        <a href="tel:+916282097720" className="hover:text-primary transition-colors">+91 62820 97720</a>
+                                        <a href="tel:+911234567890" className="hover:text-primary transition-colors">+91 12345 67890</a>
                                     </p>
                                 </div>
                             </div>
@@ -104,7 +104,10 @@ const Contact = () => {
                                 <div>
                                     <h3 className="text-lg font-medium text-secondary mb-1">Email Address</h3>
                                     <p className="text-gray-600">
-                                        <a href="mailto:thebeyondheaven@gmail.com" className="hover:text-primary transition-colors">thebeyondheaven@gmail.com</a>
+                                        <a href="mailto:contact@beyondheaven.com" className="hover:text-primary transition-colors">contact@beyondheaven.com</a>
+                                    </p>
+                                    <p className="text-gray-600">
+                                        <a href="mailto:reservations@beyondheaven.com" className="hover:text-primary transition-colors">reservations@beyondheaven.com</a>
                                     </p>
                                 </div>
                             </div>
@@ -116,7 +119,7 @@ const Contact = () => {
                                 <div>
                                     <h3 className="text-lg font-medium text-secondary mb-1">WhatsApp</h3>
                                     <p className="text-gray-600">
-                                        <a href="https://wa.me/919946182774" target="_blank" rel="noopener noreferrer" className="hover:text-green-600 transition-colors">+91 99461 82774</a>
+                                        <a href="https://wa.me/919633035175" target="_blank" rel="noopener noreferrer" className="hover:text-green-600 transition-colors">+91 96330 35175</a>
                                     </p>
                                 </div>
                             </div>
