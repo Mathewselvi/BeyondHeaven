@@ -64,4 +64,8 @@ const BookingSchema = new mongoose.Schema({
     }
 });
 
+// Availability checks look up active bookings of one room that overlap a date range.
+BookingSchema.index({ room: 1, status: 1, 'dates.checkIn': 1, 'dates.checkOut': 1 });
+BookingSchema.index({ createdAt: -1 });
+
 module.exports = mongoose.model('Booking', BookingSchema);

@@ -1,154 +1,138 @@
-import { useState, useEffect } from 'react';
-import { useLocation, Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import api, { getImageUrl } from '../utils/api';
-import { Search as SearchIcon, Calendar, Users, ArrowRight } from 'lucide-react';
-import { format } from 'date-fns';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Calendar, Users } from 'lucide-react';
+import SEO from '../components/SEO';
+import RoomCard from '../components/RoomCard';
+import ResponsiveImage from '../components/ResponsiveImage';
+import { roomsQuery, pageContentQuery, useSettings } from '../lib/queries';
+import { isIsoDay, formatDay, formatInr } from '../utils/format';
+import { telHref, absoluteUrl } from '../utils/site';
+
+const toInt = (value, min, max) => {
+    const n = Number.parseInt(value, 10);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : undefined;
+};
+
+/** Reads and validates the search from the URL. */
+function useStaySearch() {
+    const [params] = useSearchParams();
+    const checkIn = isIsoDay(params.get('checkIn')) ? params.get('checkIn') : '';
+    const checkOut = isIsoDay(params.get('checkOut')) ? params.get('checkOut') : '';
+    const hasDates = Boolean(checkIn && checkOut && checkOut > checkIn);
+    const adults = toInt(params.get('adults'), 1, 50) ?? toInt(params.get('guests'), 1, 50) ?? 2;
+    const children = toInt(params.get('children'), 0, 50) ?? 0;
+    return { checkIn, checkOut, hasDates, adults, children };
+}
 
 const Search = () => {
-    const location = useLocation();
-    const queryParams = new URLSearchParams(location.search);
-    const checkIn = queryParams.get('checkIn');
-    const checkOut = queryParams.get('checkOut');
-    const guests = queryParams.get('guests');
-    const adults = queryParams.get('adults') || 0;
-    const children = queryParams.get('children') || 0;
+    const { pathname } = useLocation();
+    const isSearch = pathname === '/search';
+    const { checkIn, checkOut, hasDates, adults, children } = useStaySearch();
+    const { settings } = useSettings();
 
-    // Fallback for display
-    const guestDisplay = guests ? `${guests} Guests` : `${adults} Adults, ${children} Children`;
+    const filter = isSearch && hasDates ? { checkIn, checkOut, adults, children } : {};
+    const { data: rooms = [], isPending, isError, refetch, isFetching } = useQuery(roomsQuery(filter));
+    const { data: content } = useQuery(pageContentQuery('rooms'));
 
-    const [rooms, setRooms] = useState([]);
-    const [loading, setLoading] = useState(true);
-
-    useEffect(() => {
-        const fetchRooms = async () => {
-            try {
-                // Adjust API URL if needed (e.g., config file)
-                const res = await api.get(`/rooms${location.search}`);
-                setRooms(res.data.data);
-            } catch (err) {
-                console.error(err);
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        if ((checkIn && checkOut) || location.pathname === '/rooms') {
-            fetchRooms();
-        }
-    }, [location.search, checkIn, checkOut, location.pathname]);
+    const linkQuery = hasDates ? `?${new URLSearchParams({ checkIn, checkOut, adults: String(adults), children: String(children) })}` : '';
+    const minPrice = rooms.reduce((min, r) => (r.priceEP || r.price ? Math.min(min, r.priceEP || r.price) : min), Infinity);
+    const heroImage = content?.hero?.images?.[0];
 
     return (
-        <div className="bg-slate-50 min-h-screen">
-            {/* Hero Section */}
-            <div className="relative h-[60vh] flex items-center justify-center overflow-hidden">
+        <div className="min-h-screen bg-slate-50">
+            {isSearch ? (
+                <SEO title="Available Rooms" path="/search" noindex description="Rooms available for your dates at Beyond Heaven, Munnar." />
+            ) : (
+                <SEO
+                    title="Rooms, Suites & Villas"
+                    path="/rooms"
+                    description={`Superior rooms, deluxe rooms with kitchens, mountain-view huts and private villas at Beyond Heaven, Munnar.${Number.isFinite(minPrice) ? ` From ${formatInr(minPrice)} per night.` : ''} Book direct.`}
+                    breadcrumbs={[{ name: 'Rooms & Suites', path: '/rooms' }]}
+                    jsonLd={rooms.length ? {
+                        '@context': 'https://schema.org',
+                        '@type': 'ItemList',
+                        itemListElement: rooms.map((room, index) => ({
+                            '@type': 'ListItem', position: index + 1, name: room.name, url: absoluteUrl(`/rooms/${room._id}`)
+                        }))
+                    } : undefined}
+                />
+            )}
+
+            <section className="relative flex h-[60vh] min-h-[420px] items-center justify-center overflow-hidden">
                 <div className="absolute inset-0">
-                    <img
-                        src="/royal-villa.jpg"
-                        alt="Our Rooms"
-                        className="w-full h-full object-cover scale-105 animate-slow-zoom"
-                    />
+                    {heroImage ? (
+                        <ResponsiveImage src={heroImage} alt="" sizes="100vw" priority className="h-full w-full object-cover" />
+                    ) : (
+                        <ResponsiveImage photo="royal-villa" alt="" sizes="100vw" priority blur className="h-full w-full object-cover" />
+                    )}
                     <div className="absolute inset-0 bg-black/40" />
                 </div>
-
-                <div className="relative z-10 text-center text-white px-4 max-w-4xl mx-auto">
-                    <motion.span
-                        initial={{ opacity: 0, letterSpacing: "0.2em" }}
-                        animate={{ opacity: 1, letterSpacing: "0.5em" }}
-                        transition={{ duration: 1.5 }}
-                        className="text-xs md:text-sm uppercase font-bold tracking-[0.5em] mb-4 block text-primary"
-                    >
-                        Accommodations
-                    </motion.span>
-                    <motion.h1
-                        initial={{ opacity: 0, y: 30 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: 0.5, duration: 1 }}
-                        className="text-5xl md:text-7xl font-serif mb-6"
-                    >
-                        Sanctuaries of Silence
-                    </motion.h1>
-                    <p className="text-lg md:text-xl font-light text-white/90 max-w-2xl mx-auto leading-relaxed">
-                        Find your perfect escape among our curated collection of private villas and suites.
+                <div className="relative z-10 mx-auto max-w-4xl px-4 text-center text-white">
+                    <p className="mb-4 block animate-fade-in text-xs font-bold uppercase tracking-[0.5em] text-primary md:text-sm">Accommodations</p>
+                    <h1 className="mb-6 animate-fade-up font-serif text-5xl [animation-delay:200ms] md:text-7xl">Sanctuaries of Silence</h1>
+                    <p className="mx-auto max-w-2xl animate-fade-up text-lg font-light leading-relaxed text-white/90 [animation-delay:350ms] md:text-xl">
+                        Find your perfect escape among our curated collection of rooms, huts and private villas in Munnar.
                     </p>
                 </div>
-            </div>
+            </section>
 
             <div className="container-custom py-20">
-                {/* Search Summary Header */}
-                <div className="mb-12 glass p-6 rounded-sm flex flex-col md:flex-row justify-between items-center text-secondary">
+                <div className="glass mb-12 flex flex-col items-center justify-between rounded-sm p-6 text-secondary md:flex-row">
                     <div>
-                        {location.pathname === '/rooms' ? (
+                        {isSearch && hasDates ? (
                             <>
-                                <h1 className="text-3xl mb-2">Our Collection</h1>
-                                <p className="text-gray-500 text-sm font-medium uppercase tracking-wide">
-                                    Browse our exclusive suites and villas
+                                <h2 className="mb-2 text-3xl">Available Stays</h2>
+                                <p className="flex flex-wrap gap-4 text-sm font-medium uppercase tracking-wide text-gray-500">
+                                    <span className="flex items-center gap-1"><Calendar size={14} aria-hidden="true" /> {formatDay(checkIn)} – {formatDay(checkOut)}</span>
+                                    <span className="flex items-center gap-1"><Users size={14} aria-hidden="true" /> {adults} Adult{adults > 1 ? 's' : ''}, {children} Child{children === 1 ? '' : 'ren'}</span>
                                 </p>
                             </>
                         ) : (
                             <>
-                                <h1 className="text-3xl mb-2">Available Stays</h1>
-                                <p className="text-gray-500 flex gap-4 text-sm font-medium uppercase tracking-wide">
-                                    <span className="flex items-center gap-1"><Calendar size={14} /> {checkIn || 'Any dates'} - {checkOut || ''}</span>
-                                    <span className="flex items-center gap-1"><Users size={14} /> {guestDisplay}</span>
+                                <h2 className="mb-2 text-3xl">Our Collection</h2>
+                                <p className="text-sm font-medium uppercase tracking-wide text-gray-500">
+                                    {isSearch ? 'Choose your dates on the home page to see what is available' : 'Browse our exclusive suites and villas'}
                                 </p>
                             </>
                         )}
                     </div>
-                    {location.pathname !== '/rooms' && (
-                        <Link to="/" className="text-primary hover:text-primary-dark font-medium text-sm mt-4 md:mt-0 underline">Modify Search</Link>
+                    {isSearch && (
+                        <Link to="/" className="mt-4 text-sm font-medium text-primary underline hover:text-primary-dark md:mt-0">
+                            {hasDates ? 'Modify Search' : 'Choose Dates'}
+                        </Link>
                     )}
                 </div>
 
-                {/* Results Grid */}
-                {loading ? (
-                    <div className="text-center py-20 text-gray-400 animate-pulse">Searching for paradise...</div>
+                {isPending ? (
+                    <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading rooms">
+                        {[0, 1, 2].map((i) => (
+                            <div key={i} className="h-[30rem] animate-pulse border border-gray-100 bg-white">
+                                <div className="h-64 bg-gray-200" />
+                            </div>
+                        ))}
+                    </div>
+                ) : isError ? (
+                    <div className="py-20 text-center" role="alert">
+                        <h2 className="mb-4 font-serif text-2xl">We couldn&apos;t load our rooms</h2>
+                        <p className="mb-8 text-gray-500">
+                            Please try again, or call us on <a href={telHref(settings.phone1)} className="text-primary underline">{settings.phone1}</a>.
+                        </p>
+                        <button type="button" onClick={() => refetch()} disabled={isFetching} className="btn-primary mx-auto">
+                            {isFetching ? 'Trying…' : 'Try Again'}
+                        </button>
+                    </div>
                 ) : rooms.length === 0 ? (
-                    <div className="text-center py-20">
-                        <h2 className="text-2xl font-serif mb-4">No rooms available</h2>
-                        <p className="text-gray-500 mb-8">All our suites are booked for these dates. Please try flexible dates.</p>
-                        <Link to="/" className="btn-primary">Search Again</Link>
+                    <div className="py-20 text-center">
+                        <h2 className="mb-4 font-serif text-2xl">No rooms available</h2>
+                        <p className="mb-8 text-gray-500">
+                            {hasDates ? 'All our suites are booked for these dates. Please try other dates.' : 'Please check back soon.'}
+                        </p>
+                        <Link to="/" className="btn-primary mx-auto w-fit">Search Again</Link>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
                         {rooms.map((room) => (
-                            <div key={room._id} className="bg-white group hover:shadow-2xl transition-all duration-300 border border-gray-100 flex flex-col">
-                                {/* Image Slider Placeholder */}
-                                <div className="h-64 overflow-hidden relative bg-gray-200">
-                                    {room.images && room.images.length > 0 ? (
-                                        <img src={getImageUrl(room.images[0])} alt={room.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-gray-400">No Image</div>
-                                    )}
-                                    <div className="absolute top-4 right-4 bg-white/90 backdrop-blur px-3 py-1 text-xs font-bold uppercase tracking-widest text-secondary">
-                                        {room.type}
-                                    </div>
-                                </div>
-
-                                <div className="p-6 flex-grow flex flex-col">
-                                    <div className="flex justify-between items-start mb-4">
-                                        <div>
-                                            <h3 className="text-xl text-secondary mb-1">{room.name}</h3>
-                                            <p className="text-xs text-gray-400 font-medium uppercase tracking-wide">{room.propertyId?.location || 'Location'}</p>
-                                        </div>
-                                    </div>
-
-                                    <p className="text-gray-500 text-sm mb-6 line-clamp-2 font-light">{room.description || 'Experience luxury in this exquisite room.'}</p>
-
-                                    <div className="mt-auto pt-6 border-t border-gray-50 flex items-end justify-between">
-                                        <div>
-                                            <span className="text-2xl font-serif text-primary">₹{room.price}</span>
-                                            <span className="text-gray-400 text-xs ml-1">/ night</span>
-                                        </div>
-                                        <Link
-                                            to={`/rooms/${room._id}?checkIn=${checkIn}&checkOut=${checkOut}&adults=${adults}&children=${children}`}
-                                            className="group-hover:translate-x-1 transition-transform flex items-center gap-1 text-secondary font-medium text-sm hover:text-primary"
-                                        >
-                                            View Details <ArrowRight size={16} />
-                                        </Link>
-                                    </div>
-                                </div>
-                            </div>
+                            <RoomCard key={room._id} room={room} query={linkQuery} />
                         ))}
                     </div>
                 )}

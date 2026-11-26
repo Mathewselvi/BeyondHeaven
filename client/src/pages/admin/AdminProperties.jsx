@@ -1,25 +1,22 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import api, { getImageUrl } from '../../utils/api';
+import api, { getErrorMessage } from '../../utils/api';
+import { getImageUrl } from '../../utils/images';
 import { Plus, Edit, Trash2, MapPin, Phone, Mail } from 'lucide-react';
 
 const AdminProperties = () => {
     const [properties, setProperties] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    const fetchProperties = async () => {
-        try {
-            const res = await api.get('/properties');
-            setProperties(res.data.data);
-        } catch (err) {
-            console.error(err);
-        } finally {
-            setLoading(false);
-        }
-    };
+    const [error, setError] = useState('');
 
     useEffect(() => {
-        fetchProperties();
+        let active = true;
+        api.get('/properties')
+            .then((res) => active && setProperties(res.data.data || []))
+            .catch((err) => active && setError(getErrorMessage(err, 'Could not load properties.')))
+            .finally(() => active && setLoading(false));
+        return () => { active = false; };
     }, []);
 
     const [deleteId, setDeleteId] = useState(null);
@@ -30,13 +27,12 @@ const AdminProperties = () => {
             setProperties(properties.filter(p => p._id !== id));
             setDeleteId(null);
         } catch (err) {
-            console.error(err);
-            const msg = err.response?.data?.message || 'Failed to delete property';
-            alert(`Error: ${msg}`);
+            alert(getErrorMessage(err, 'Failed to delete property'));
         }
     };
 
     if (loading) return <div className="p-8">Loading Properties...</div>;
+    if (error) return <div className="p-8 text-red-600" role="alert">{error}</div>;
 
     return (
         <div>
@@ -81,14 +77,14 @@ const AdminProperties = () => {
                                     </td>
                                     <td className="px-6 py-4">
                                         <div className="flex flex-col gap-1.5 text-xs text-gray-500">
-                                            {property.phone && <div className="flex items-center gap-2"><Phone size={14} className="text-gray-400" /> {property.phone}</div>}
-                                            {property.email && <div className="flex items-center gap-2"><Mail size={14} className="text-gray-400" /> {property.email}</div>}
+                                            {property.contactInfo?.phone && <div className="flex items-center gap-2"><Phone size={14} className="text-gray-400" /> {property.contactInfo.phone}</div>}
+                                            {property.contactInfo?.email && <div className="flex items-center gap-2"><Mail size={14} className="text-gray-400" /> {property.contactInfo.email}</div>}
                                         </div>
                                     </td>
                                     <td className="px-6 py-4 text-right">
                                         {deleteId === property._id ? (
                                             <div className="flex items-center gap-2 bg-red-50 px-2 py-1 rounded-full border border-red-100 animate-in fade-in slide-in-from-right-4 duration-300">
-                                                <span className="text-[10px] text-red-600 font-bold uppercase tracking-wide">Confirm?</span>
+                                                <span className="text-[10px] text-red-600 font-bold uppercase tracking-wide">Delete with all rooms &amp; bookings?</span>
                                                 <button type="button" onClick={(e) => { e.stopPropagation(); confirmDelete(property._id); }} className="text-red-600 hover:text-red-700 font-bold text-xs underline">Yes</button>
                                                 <button type="button" onClick={(e) => { e.stopPropagation(); setDeleteId(null); }} className="text-gray-400 hover:text-gray-600 text-xs">No</button>
                                             </div>

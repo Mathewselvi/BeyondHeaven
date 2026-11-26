@@ -1,36 +1,50 @@
 const express = require('express');
+const Joi = require('joi');
 const { getPageContent, updateSectionContent } = require('../controllers/contentController');
 const { protect, authorize } = require('../middleware/auth');
-const multer = require('multer');
-const path = require('path');
+const { uploadMedia } = require('../middleware/upload');
+const validate = require('../middleware/validate');
+
+// Pages and the sections the admin panel can edit on each.
+const SECTIONS = {
+    home: ['hero'],
+    about: ['hero', 'story', 'gallery', 'cta'],
+    rooms: ['hero'],
+    gallery: ['main'],
+    contact: ['hero']
+};
+
+const pageParams = Joi.object({
+    page: Joi.string().valid(...Object.keys(SECTIONS)).required()
+});
+
+const sectionParams = Joi.object({
+    page: Joi.string().valid(...Object.keys(SECTIONS)).required(),
+    section: Joi.string().required()
+}).custom((value, helpers) => (
+    SECTIONS[value.page].includes(value.section) ? value : helpers.message(`Unknown section "${value.section}" for page "${value.page}"`)
+));
+
+const sectionBody = Joi.object({
+    type: Joi.string().valid('image', 'slideshow', 'video', 'text'),
+    title: Joi.string().trim().max(300).allow(''),
+    subtitle: Joi.string().trim().max(300).allow(''),
+    description: Joi.string().trim().max(5000).allow(''),
+    videoUrl: Joi.string().trim().max(500).allow('').pattern(/^(\/uploads\/(?!.*\.\.)[\w./-]+|https:\/\/[^\s"'<>]+)?$/),
+    existingImages: Joi.alternatives(Joi.string().max(50000), Joi.array().items(Joi.string().max(500)).max(100))
+});
 
 const router = express.Router();
 
-// Multer Config
-const storage = multer.diskStorage({
-    destination: function (req, file, cb) {
-        cb(null, 'uploads/');
-    },
-    filename: function (req, file, cb) {
-        cb(null, file.fieldname + '-' + Date.now() + path.extname(file.originalname));
-    }
-});
-
-const fileFilter = (req, file, cb) => {
-    if (file.mimetype.startsWith('image') || file.mimetype.startsWith('video')) {
-        cb(null, true);
-    } else {
-        cb(new Error('Please upload an image or video file'), false);
-    }
-};
-
-const upload = multer({
-    storage: storage,
-    fileFilter: fileFilter,
-    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit for videos
-});
-
-router.get('/:page', getPageContent);
-router.put('/:page/:section', protect, authorize('admin'), upload.array('files', 20), updateSectionContent);
+router.get('/:page', validate(pageParams, 'params'), getPageContent);
+router.put(
+    '/:page/:section',
+    protect,
+    authorize('admin'),
+    validate(sectionParams, 'params'),
+    uploadMedia.array('files', 20),
+    validate(sectionBody),
+    updateSectionContent
+);
 
 module.exports = router;

@@ -1,10 +1,14 @@
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
 
 const ProtectedRoute = () => {
     const admin = useAuthStore((state) => state.admin);
+    const location = useLocation();
 
-    return admin ? <Outlet /> : <Navigate to="/admin/login" replace />;
+    if (!admin) {
+        return <Navigate to="/admin/login" replace state={{ from: location.pathname + location.search }} />;
+    }
+    return <Outlet />;
 };
 
 export default ProtectedRoute;

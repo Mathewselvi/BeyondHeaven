@@ -1,13 +1,35 @@
-import { useState, useEffect } from 'react';
-import api from '../../utils/api';
+import { useState, useEffect, useRef } from 'react';
+import api, { getErrorMessage } from '../../utils/api';
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from 'date-fns';
-import { Printer, Plus, Filter, RotateCcw, Calendar, Edit, X } from 'lucide-react';
+import { Printer, Plus, Filter, RotateCcw, Edit, X, Loader2 } from 'lucide-react';
+import { nightsBetween, toIsoDay } from '../../utils/format';
+
+const EMPTY_FORM = {
+    guestName: '', email: '', phone: '',
+    roomId: '', checkIn: '', checkOut: '',
+    adults: 2, children: 0, extraBeds: 0, mealPlan: 'CP',
+    totalAmount: 0, advanceAmount: 0,
+    source: 'walk-in'
+};
+
+// Fields that change the price: editing one of them re-enables the automatic total.
+const PRICING_FIELDS = ['roomId', 'checkIn', 'checkOut', 'mealPlan', 'extraBeds'];
+
+const summarise = (data) => data.reduce((acc, b) => ({
+    total: acc.total + b.totalPrice,
+    advance: acc.advance + b.advance,
+    balance: acc.balance + b.balance
+}), { total: 0, advance: 0, balance: 0 });
 
 const AdminReservationRegister = () => {
     const [bookings, setBookings] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(true); // first load only; later refreshes keep the page in place
+    const [loadedKey, setLoadedKey] = useState(null);
+    const [reloadCount, setReloadCount] = useState(0);
+    const [loadError, setLoadError] = useState('');
     const [stats, setStats] = useState({ total: 0, advance: 0, balance: 0 });
     const [showModal, setShowModal] = useState(false);
+    const [saving, setSaving] = useState(false);
 
     // Filters
     const [startDate, setStartDate] = useState('');
@@ -15,126 +37,100 @@ const AdminReservationRegister = () => {
     const [sourceFilter, setSourceFilter] = useState('');
     const [propertyFilter, setPropertyFilter] = useState('');
     const [search, setSearch] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
 
-    // Manual Booking Form State
-    const [formData, setFormData] = useState({
-        guestName: '', email: '', phone: '',
-        roomId: '', checkIn: '', checkOut: '',
-        adults: 2, children: 0, extraBeds: 0, mealPlan: 'CP',
-        totalAmount: 0, advanceAmount: 0,
-        source: 'walk-in'
-    });
+    // Manual booking form
+    const [formData, setFormData] = useState(EMPTY_FORM);
     const [properties, setProperties] = useState([]);
     const [rooms, setRooms] = useState([]);
     const [editBookingId, setEditBookingId] = useState(null);
+    const manualDataLoaded = useRef(false);
+
+    // Wait until typing pauses before searching.
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+        return () => clearTimeout(timer);
+    }, [search]);
+
+    const requestKey = [startDate, endDate, sourceFilter, debouncedSearch, propertyFilter, reloadCount].join('|');
+    const refreshing = loadedKey !== requestKey;
+    const refresh = () => setReloadCount((n) => n + 1);
 
     useEffect(() => {
-        fetchBookings();
-        fetchManualData();
-    }, [startDate, endDate, sourceFilter, search, propertyFilter]);
-
-    // Auto-calculate Total Price
-    useEffect(() => {
-        if (formData.roomId && formData.checkIn && formData.checkOut) {
-            const room = rooms.find(r => r._id === formData.roomId);
-            if (room) {
-                const start = new Date(formData.checkIn);
-                const end = new Date(formData.checkOut);
-
-                if (!isNaN(start) && !isNaN(end) && end > start) {
-                    const nights = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-
-                    // Base Price based on Meal Plan
-                    let nightlyRate = room.price; // Default CP
-                    if (formData.mealPlan === 'EP') nightlyRate = room.priceEP || room.price;
-                    if (formData.mealPlan === 'MAP') nightlyRate = room.priceMAP || room.price;
-
-                    let calculatedTotal = nightlyRate * nights;
-
-                    // Extra Beds
-                    if (formData.extraBeds > 0) {
-                        calculatedTotal += (Number(room.priceExtraBed || 0) * Number(formData.extraBeds) * nights);
-                    }
-
-                    setFormData(prev => ({ ...prev, totalAmount: calculatedTotal }));
-                }
-            }
-        }
-    }, [formData.roomId, formData.checkIn, formData.checkOut, formData.mealPlan, formData.extraBeds, rooms]);
-
-
-    const calculateStats = (data) => {
-        const totals = data.reduce((acc, curr) => {
-            const total = curr.totalPrice;
-            const advance = curr.advanceAmount || 0;
-            const balance = total - advance;
-            return {
-                total: acc.total + total,
-                advance: acc.advance + advance,
-                balance: acc.balance + balance
-            };
-        }, { total: 0, advance: 0, balance: 0 });
-        setStats(totals);
-    };
-
-    const fetchBookings = async () => {
-        try {
-            setLoading(true);
-            let query = `?sort=-dates.checkIn`;
-            if (startDate) query += `&checkIn[gte]=${startDate}`;
-            if (endDate) query += `&checkOut[lte]=${endDate}`;
-            if (sourceFilter) query += `&source=${sourceFilter}`;
-            if (search) query += `&guest.name[regex]=${search}&guest.name[options]=i`;
-            if (propertyFilter) query += `&room.propertyId=${propertyFilter}`;
-
-            const res = await api.get(`/bookings${query}`);
-            const data = res.data.data.map((b, index) => {
-                const total = b.totalPrice;
-                const advance = b.advanceAmount || 0;
-                const balance = total - advance;
-
-                return {
-                    ...b,
-                    index: index + 1,
-                    propertyName: b.room?.propertyId?.name || 'Manual Entry',
-                    roomType: b.room?.type || 'Deluxe',
-                    pax: `${b.guests.adults + (b.guests.children || 0)}`,
-                    days: Math.ceil((new Date(b.dates.checkOut) - new Date(b.dates.checkIn)) / (1000 * 60 * 60 * 24)),
-                    advance,
-                    balance
-                };
+        let active = true; // ignore this response if the filters change before it arrives
+        const params = { startDate, endDate, source: sourceFilter, search: debouncedSearch, propertyId: propertyFilter };
+        api.get('/bookings', { params: Object.fromEntries(Object.entries(params).filter(([, v]) => v)) })
+            .then((res) => {
+                if (!active) return;
+                const data = (res.data.data || [])
+                    .filter((b) => b.status !== 'cancelled')
+                    .map((b, index) => {
+                        const totalPrice = b.totalPrice || 0;
+                        const advance = b.advanceAmount || 0;
+                        return {
+                            ...b,
+                            totalPrice,
+                            index: index + 1,
+                            propertyName: b.room?.propertyId?.name || 'Manual Entry',
+                            roomType: b.room?.name || b.room?.type || '',
+                            pax: `${(b.guests?.adults || 0) + (b.guests?.children || 0)}`,
+                            days: nightsBetween(toIsoDay(b.dates.checkIn), toIsoDay(b.dates.checkOut)),
+                            advance,
+                            balance: totalPrice - advance
+                        };
+                    });
+                setBookings(data);
+                setStats(summarise(data));
+                setLoadError('');
+            })
+            .catch((err) => active && setLoadError(getErrorMessage(err, 'Could not load reservations.')))
+            .finally(() => {
+                if (!active) return;
+                setLoading(false);
+                setLoadedKey(requestKey);
             });
+        return () => { active = false; };
+    }, [startDate, endDate, sourceFilter, debouncedSearch, propertyFilter, requestKey]);
 
-            setBookings(data);
-            calculateStats(data); // Extracted helper reused
-
-        } catch (err) {
-            console.error(err);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const fetchManualData = async () => {
-        try {
-            const [propRes, roomRes] = await Promise.all([
-                api.get('/properties'),
-                api.get('/rooms')
-            ]);
-            setProperties(propRes.data.data);
-            setRooms(roomRes.data.data);
-        } catch (err) {
-            console.error('Error fetching manual data:', err);
-        }
-    };
-
+    // Rooms and properties: load once, and refresh whenever the booking form opens.
     useEffect(() => {
-        fetchBookings();
-    }, [startDate, endDate, sourceFilter]);
-
-    useEffect(() => {
-        if (showModal) fetchManualData();
+        if (manualDataLoaded.current && !showModal) return undefined;
+        manualDataLoaded.current = true;
+        let active = true;
+        Promise.all([api.get('/properties'), api.get('/rooms')])
+            .then(([propRes, roomRes]) => {
+                if (!active) return;
+                setProperties(propRes.data.data || []);
+                setRooms(roomRes.data.data || []);
+            })
+            .catch((err) => console.error('Error fetching rooms/properties:', err));
+        return () => { active = false; };
     }, [showModal]);
+
+    // Suggested total from the room rates; the admin can still type another amount.
+    const suggestTotal = (form) => {
+        const room = rooms.find((r) => r._id === form.roomId);
+        const nights = nightsBetween(form.checkIn, form.checkOut);
+        if (!room || nights < 1) return null;
+        let nightly = room.price;
+        if (form.mealPlan === 'EP') nightly = room.priceEP || nightly;
+        if (form.mealPlan === 'MAP') nightly = room.priceMAP || nightly;
+        const extraBeds = Number(form.extraBeds) || 0;
+        return (Number(nightly) + Number(room.priceExtraBed || 0) * extraBeds) * nights;
+    };
+
+    // Changing the room, dates, meal plan or extra beds recalculates the total. Opening
+    // an existing booking does not, so a negotiated price is kept until one of those changes.
+    const updateField = (name, value) => {
+        setFormData((prev) => {
+            const next = { ...prev, [name]: value };
+            if (PRICING_FIELDS.includes(name)) {
+                const total = suggestTotal(next);
+                if (total !== null) next.totalAmount = total;
+            }
+            return next;
+        });
+    };
 
     const handlePrint = () => {
         window.print();
@@ -142,84 +138,89 @@ const AdminReservationRegister = () => {
 
     const setFilterPreset = (type) => {
         const now = new Date();
-        let from, to;
-        if (type === 'week') {
-            from = new Date(now.setDate(now.getDate() - now.getDay()));
-            to = new Date(now.setDate(now.getDate() - now.getDay() + 6));
-        } else if (type === 'month') {
-            from = new Date(now.getFullYear(), now.getMonth(), 1);
-            to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-        }
+        const from = type === 'week' ? startOfWeek(now) : startOfMonth(now);
+        const to = type === 'week' ? endOfWeek(now) : endOfMonth(now);
         setStartDate(format(from, 'yyyy-MM-dd'));
         setEndDate(format(to, 'yyyy-MM-dd'));
+    };
+
+    const openNewBooking = () => {
+        setEditBookingId(null);
+        setFormData(EMPTY_FORM);
+        setShowModal(true);
     };
 
     const handleEdit = (booking) => {
         setEditBookingId(booking._id);
         setFormData({
-            guestName: booking.guest.name,
-            email: booking.guest.email,
-            phone: booking.guest.phone,
+            guestName: booking.guest?.name || '',
+            email: booking.guest?.email || '',
+            phone: booking.guest?.phone || '',
             roomId: booking.room?._id || '',
-            checkIn: format(new Date(booking.dates.checkIn), 'yyyy-MM-dd'),
-            checkOut: format(new Date(booking.dates.checkOut), 'yyyy-MM-dd'),
-            adults: booking.guests.adults,
-            children: booking.guests.children,
-            extraBeds: booking.guests.extraBeds || 0,
+            checkIn: toIsoDay(booking.dates.checkIn),
+            checkOut: toIsoDay(booking.dates.checkOut),
+            adults: booking.guests?.adults || 1,
+            children: booking.guests?.children || 0,
+            extraBeds: booking.guests?.extraBeds || 0,
             mealPlan: booking.mealPlan || 'CP',
-            totalAmount: booking.totalPrice,
-            advanceAmount: booking.advanceAmount,
+            totalAmount: booking.totalPrice || 0,
+            advanceAmount: booking.advanceAmount || 0,
             source: booking.source || 'walk-in'
         });
         setShowModal(true);
     };
 
     const handleDelete = async (id) => {
-        if (!window.confirm('Are you sure you want to delete this reservation?')) return;
+        if (!window.confirm('Delete this reservation permanently? If it is upcoming, the guest will be emailed that it was cancelled.')) return;
         try {
             await api.delete(`/bookings/${id}`);
-            fetchBookings();
+            refresh();
         } catch (err) {
-            alert(err.response?.data?.message || 'Error deleting booking');
+            alert(getErrorMessage(err, 'Error deleting booking'));
         }
     };
 
     const handleManualSubmit = async (e) => {
         e.preventDefault();
-        try {
-            const payload = {
-                roomId: formData.roomId,
-                checkIn: formData.checkIn,
-                checkOut: formData.checkOut,
-                guests: {
-                    adults: formData.adults,
-                    children: formData.children,
-                    extraBeds: formData.extraBeds
-                },
-                guest: {
-                    name: formData.guestName,
-                    email: formData.email,
-                    phone: formData.phone
-                },
-                mealPlan: formData.mealPlan,
-                totalAmount: formData.totalAmount,
-                advanceAmount: formData.advanceAmount,
-                source: formData.source
-            };
+        if (saving) return;
+        if (nightsBetween(formData.checkIn, formData.checkOut) < 1) {
+            alert('Check-out must be after check-in.');
+            return;
+        }
+        setSaving(true);
+        const payload = {
+            roomId: formData.roomId,
+            checkIn: formData.checkIn,
+            checkOut: formData.checkOut,
+            guests: {
+                adults: Number(formData.adults) || 1,
+                children: Number(formData.children) || 0,
+                extraBeds: Number(formData.extraBeds) || 0
+            },
+            guest: {
+                name: formData.guestName.trim(),
+                email: formData.email.trim(),
+                phone: formData.phone.trim()
+            },
+            mealPlan: formData.mealPlan,
+            totalAmount: Number(formData.totalAmount) || 0,
+            advanceAmount: Number(formData.advanceAmount) || 0,
+            source: formData.source
+        };
 
+        try {
             if (editBookingId) {
-                // Update
                 await api.put(`/bookings/${editBookingId}`, payload);
             } else {
-                // Create
                 await api.post('/bookings', payload);
             }
-
             setShowModal(false);
             setEditBookingId(null);
-            fetchBookings();
+            refresh();
         } catch (err) {
-            alert(err.response?.data?.message || 'Error saving booking');
+            alert(getErrorMessage(err, 'Error saving booking'));
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -229,20 +230,13 @@ const AdminReservationRegister = () => {
         <div className="flex flex-col h-full print:bg-white">
             {/* Header */}
             <div className="flex justify-between items-center mb-6 print:hidden">
-                <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Reservation Register</h1>
+                <h1 className="text-3xl font-bold text-gray-900 tracking-tight flex items-center gap-3">
+                    Reservation Register
+                    {refreshing && <Loader2 size={20} className="animate-spin text-gray-400" aria-label="Updating" />}
+                </h1>
                 <div className="flex gap-2">
                     <button
-                        onClick={() => {
-                            setEditBookingId(null);
-                            setFormData({
-                                guestName: '', email: '', phone: '',
-                                roomId: '', checkIn: '', checkOut: '',
-                                adults: 2, children: 0, extraBeds: 0, mealPlan: 'CP',
-                                totalAmount: 0, advanceAmount: 0,
-                                source: 'walk-in'
-                            });
-                            setShowModal(true);
-                        }}
+                        onClick={openNewBooking}
                         className="flex items-center gap-2 px-4 py-2 bg-black text-white rounded-full hover:bg-gray-800 text-sm font-medium transition-colors"
                     >
                         <Plus size={16} /> Manual Booking
@@ -255,6 +249,10 @@ const AdminReservationRegister = () => {
                     </button>
                 </div>
             </div>
+
+            {loadError && (
+                <div className="mb-4 rounded-lg border border-red-100 bg-red-50 p-3 text-sm text-red-700 print:hidden" role="alert">{loadError}</div>
+            )}
 
             {/* Quick Presets */}
             <div className="flex gap-2 mb-4 print:hidden">
@@ -324,7 +322,7 @@ const AdminReservationRegister = () => {
                 </div>
                 <div className="flex gap-2">
                     <button
-                        onClick={fetchBookings}
+                        onClick={refresh}
                         className="px-6 py-2.5 bg-black text-white rounded-lg text-sm font-medium hover:bg-gray-800 transition-all flex items-center gap-2 shadow-md shadow-black/10"
                     >
                         <Filter size={14} /> Filter
@@ -400,7 +398,7 @@ const AdminReservationRegister = () => {
                         </tbody>
                         <tfoot className="bg-gray-900 text-white text-xs font-bold uppercase">
                             <tr>
-                                <td colSpan="8" className="p-4 text-right tracking-wider opacity-70">Monthly Totals:</td>
+                                <td colSpan="8" className="p-4 text-right tracking-wider opacity-70">Totals:</td>
                                 <td className="p-4 text-right font-mono text-sm">₹{stats.total.toLocaleString('en-IN')}</td>
                                 <td className="p-4 text-right font-mono text-gray-400 text-sm">₹{stats.advance.toLocaleString('en-IN')}</td>
                                 <td className="p-4 text-right font-mono text-white text-sm">₹{stats.balance.toLocaleString('en-IN')}</td>
@@ -534,10 +532,11 @@ const AdminReservationRegister = () => {
                                         <input
                                             required
                                             type="email"
+                                            autoComplete="off"
                                             value={formData.email}
                                             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-black"
-                                            placeholder="thebeyondheaven@gmail.com"
+                                            placeholder="guest@example.com"
                                         />
                                     </div>
                                 </div>
@@ -554,7 +553,7 @@ const AdminReservationRegister = () => {
                                         <select
                                             required
                                             value={formData.roomId}
-                                            onChange={(e) => setFormData({ ...formData, roomId: e.target.value })}
+                                            onChange={(e) => updateField('roomId', e.target.value)}
                                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-black"
                                         >
                                             <option value="">-- Choose Room --</option>
@@ -585,7 +584,7 @@ const AdminReservationRegister = () => {
                                             required
                                             type="date"
                                             value={formData.checkIn}
-                                            onChange={(e) => setFormData({ ...formData, checkIn: e.target.value })}
+                                            onChange={(e) => updateField('checkIn', e.target.value)}
                                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-black"
                                         />
                                     </div>
@@ -595,7 +594,7 @@ const AdminReservationRegister = () => {
                                             required
                                             type="date"
                                             value={formData.checkOut}
-                                            onChange={(e) => setFormData({ ...formData, checkOut: e.target.value })}
+                                            onChange={(e) => updateField('checkOut', e.target.value)}
                                             className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-black"
                                         />
                                     </div>
@@ -626,7 +625,7 @@ const AdminReservationRegister = () => {
                                                 type="number"
                                                 min="0"
                                                 value={formData.extraBeds}
-                                                onChange={(e) => setFormData({ ...formData, extraBeds: Number(e.target.value) })}
+                                                onChange={(e) => updateField('extraBeds', Number(e.target.value))}
                                                 className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-black"
                                             />
                                         </div>
@@ -634,7 +633,7 @@ const AdminReservationRegister = () => {
                                             <label className="block text-xs font-medium text-gray-700 mb-1">Meal Plan</label>
                                             <select
                                                 value={formData.mealPlan}
-                                                onChange={(e) => setFormData({ ...formData, mealPlan: e.target.value })}
+                                                onChange={(e) => updateField('mealPlan', e.target.value)}
                                                 className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:border-black"
                                             >
                                                 <option value="CP">CP (Breakfast)</option>
@@ -686,9 +685,10 @@ const AdminReservationRegister = () => {
                                 </button>
                                 <button
                                     type="submit"
-                                    className="px-6 py-2.5 bg-black text-white rounded-lg text-sm font-medium hover:bg-gray-800 transition-colors shadow-lg shadow-black/20"
+                                    disabled={saving}
+                                    className="px-6 py-2.5 bg-black text-white rounded-lg text-sm font-medium hover:bg-gray-800 transition-colors shadow-lg shadow-black/20 disabled:opacity-60"
                                 >
-                                    {editBookingId ? 'Update Reservation' : 'Create Booking'}
+                                    {saving ? 'Saving…' : editBookingId ? 'Update Reservation' : 'Create Booking'}
                                 </button>
                             </div>
                         </form>

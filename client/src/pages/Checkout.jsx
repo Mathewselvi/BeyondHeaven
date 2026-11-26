@@ -1,213 +1,198 @@
-import { useState, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import api from '../utils/api';
-import { CheckCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle, Loader2 } from 'lucide-react';
+import SEO from '../components/SEO';
+import api, { getErrorMessage } from '../utils/api';
+import { roomQuery, availabilityQuery } from '../lib/queries';
+import { isIsoDay, nightsBetween, formatDay, formatInr } from '../utils/format';
+
+const toInt = (value, fallback, min, max) => {
+    const n = Number.parseInt(value, 10);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
+
+const inputClass = 'w-full border border-gray-200 bg-gray-50 p-3 transition-colors focus:border-primary focus:outline-none';
+const labelClass = 'mb-2 block text-xs font-bold uppercase tracking-widest text-gray-500';
+
+function readStay(params) {
+    const roomId = params.get('roomId') || '';
+    const checkIn = params.get('checkIn') || '';
+    const checkOut = params.get('checkOut') || '';
+    const stay = {
+        roomId,
+        checkIn,
+        checkOut,
+        adults: toInt(params.get('adults') ?? params.get('guests'), 1, 1, 50),
+        children: toInt(params.get('children'), 0, 0, 50),
+        extraBeds: toInt(params.get('extraBeds'), 0, 0, 5),
+        mealPlan: ['EP', 'CP', 'MAP'].includes(params.get('mealPlan')) ? params.get('mealPlan') : 'CP'
+    };
+    stay.valid = /^[a-f\d]{24}$/i.test(roomId) && isIsoDay(checkIn) && isIsoDay(checkOut) && nightsBetween(checkIn, checkOut) > 0;
+    return stay;
+}
 
 const Checkout = () => {
-    const location = useLocation();
     const navigate = useNavigate();
-    const queryParams = new URLSearchParams(location.search);
+    const queryClient = useQueryClient();
+    const [params] = useSearchParams();
+    const stay = readStay(params);
 
-    const roomId = queryParams.get('roomId');
-    const checkIn = queryParams.get('checkIn');
-    const checkOut = queryParams.get('checkOut');
-    const adults = queryParams.get('adults') || queryParams.get('guests') || 1;
-    const children = queryParams.get('children') || 0;
-    const mealPlan = queryParams.get('mealPlan') || 'CP';
-    const extraBeds = queryParams.get('extraBeds') || 0;
-
-    const [room, setRoom] = useState(null);
-    const [formData, setFormData] = useState({ name: '', email: '', phone: '' });
-    const [loading, setLoading] = useState(false);
-    const [success, setSuccess] = useState(false);
-    const [error, setError] = useState('');
+    const [form, setForm] = useState({ name: '', email: '', phone: '' });
     const [termsAccepted, setTermsAccepted] = useState(false);
 
-    useEffect(() => {
-        if (roomId) {
-            api.get(`/rooms/${roomId}`)
-                .then(res => setRoom(res.data.data))
-                .catch(err => console.error(err));
-        }
-    }, [roomId]);
+    const roomResult = useQuery({ ...roomQuery(stay.roomId), enabled: stay.valid });
+    const room = roomResult.data;
+    const availability = useQuery({
+        ...availabilityQuery({ roomId: stay.roomId, checkIn: stay.checkIn, checkOut: stay.checkOut, mealPlan: stay.mealPlan, extraBeds: stay.extraBeds }),
+        enabled: stay.valid
+    });
+    const quote = availability.data?.quote;
+    const unavailable = availability.data?.available === false;
 
-    const handleSubmit = async (e) => {
+    const booking = useMutation({
+        mutationFn: async () => (await api.post('/bookings', {
+            roomId: stay.roomId,
+            checkIn: stay.checkIn,
+            checkOut: stay.checkOut,
+            guests: { adults: stay.adults, children: stay.children, extraBeds: stay.extraBeds },
+            guest: { name: form.name.trim(), email: form.email.trim(), phone: form.phone.trim() },
+            mealPlan: stay.mealPlan
+        })).data.data,
+        onSuccess: () => {
+            // Availability has changed; don't show stale results anywhere.
+            queryClient.invalidateQueries({ queryKey: ['availability'] });
+            queryClient.invalidateQueries({ queryKey: ['rooms'] });
+        }
+    });
+
+    const handleSubmit = (e) => {
         e.preventDefault();
-        if (!termsAccepted) {
-            setError('Please agree to the Terms & Conditions to proceed.');
-            return;
-        }
-        setLoading(true);
-        setError('');
-
-        try {
-            await api.post('/bookings', {
-                roomId,
-                checkIn,
-                checkOut,
-                guests: {
-                    adults: Number(adults),
-                    children: Number(children),
-                    extraBeds: Number(extraBeds)
-                },
-                guest: formData,
-                mealPlan,
-                totalAmount: 0 // Calculated on backend
-            });
-            setSuccess(true);
-        } catch (err) {
-            console.error(err);
-            setError(err.response?.data?.message || 'Booking failed');
-        } finally {
-            setLoading(false);
-        }
+        if (!termsAccepted || booking.isPending) return;
+        booking.mutate();
     };
 
-    if (success) {
+    if (!stay.valid) {
         return (
-            <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-                <div className="bg-white p-8 md:p-12 shadow-2xl max-w-lg text-center border-t-4 border-primary">
-                    <div className="flex justify-center mb-6">
-                        <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center text-green-600">
-                            <CheckCircle size={32} />
+            <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-slate-50 px-4 pt-24 text-center">
+                <SEO title="Checkout" path="/checkout" noindex />
+                <h1 className="font-serif text-3xl text-secondary">Your booking details are incomplete</h1>
+                <p className="max-w-md text-gray-500">Please choose a room and your dates first.</p>
+                <Link to="/rooms" className="btn-primary">Browse rooms</Link>
+            </div>
+        );
+    }
+
+    if (booking.isSuccess) {
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4 pt-24">
+                <SEO title="Booking request received" path="/checkout" noindex />
+                <div className="max-w-lg border-t-4 border-primary bg-white p-8 text-center shadow-2xl md:p-12" role="status">
+                    <div className="mb-6 flex justify-center">
+                        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-green-100 text-green-600">
+                            <CheckCircle size={32} aria-hidden="true" />
                         </div>
                     </div>
-                    <h1 className="text-3xl text-secondary mb-4">Request Received</h1>
-                    <p className="text-gray-500 mb-8 leading-relaxed">
-                        Thank you, {formData.name}. We have received your booking request for <strong>{room?.name}</strong>.
+                    <h1 className="mb-4 text-3xl text-secondary">Request received</h1>
+                    <p className="mb-8 leading-relaxed text-gray-500">
+                        Thank you, {form.name.trim()}. We have received your booking request for <strong>{room?.name || 'your room'}</strong>,
+                        {' '}{formatDay(stay.checkIn)} – {formatDay(stay.checkOut)}.
                         <br /><br />
-                        We have sent a <strong>receipt email</strong> to {formData.email}.
-                        <br />
-                        Please note: Your booking is <strong>PENDING</strong>. You will receive a separate confirmation email once our Admin approves your stay.
+                        Your booking is <strong>pending</strong>. Our team will confirm it by email at <strong>{form.email.trim()}</strong> shortly.
                     </p>
-                    <button onClick={() => navigate('/')} className="btn-outline text-secondary border-secondary hover:bg-secondary hover:text-white">Return Home</button>
+                    <button type="button" onClick={() => navigate('/')} className="btn-outline border-secondary text-secondary hover:bg-secondary hover:text-white">
+                        Return Home
+                    </button>
                 </div>
             </div>
         );
     }
 
-    return (
-        <div className="pt-32 pb-20 min-h-screen bg-slate-50">
-            <div className="container-custom max-w-4xl mx-auto">
-                <h1 className="text-3xl text-secondary mb-8">Confirm Your Stay</h1>
+    const nights = nightsBetween(stay.checkIn, stay.checkOut);
+    const blockReason = unavailable ? (availability.data?.message || 'This room is no longer available for these dates.') : '';
 
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-8">
-                    {/* Form */}
-                    <div className="md:col-span-3 bg-white p-8 shadow-sm border border-gray-100">
-                        <h2 className="text-xl mb-6 ">Guest Information</h2>
-                        {error && <div className="bg-red-50 text-red-600 p-4 mb-6 text-sm">{error}</div>}
+    return (
+        <div className="min-h-screen bg-slate-50 pb-20 pt-32">
+            <SEO title="Confirm your stay" path="/checkout" noindex />
+            <div className="container-custom mx-auto max-w-4xl">
+                <h1 className="mb-8 text-3xl text-secondary">Confirm Your Stay</h1>
+
+                <div className="grid grid-cols-1 gap-8 md:grid-cols-5">
+                    <div className="border border-gray-100 bg-white p-8 shadow-sm md:col-span-3">
+                        <h2 className="mb-6 text-xl">Guest Information</h2>
+
+                        {(booking.isError || blockReason) && (
+                            <div className="mb-6 bg-red-50 p-4 text-sm text-red-600" role="alert">
+                                {booking.isError ? getErrorMessage(booking.error, 'Booking failed. Please try again.') : blockReason}
+                                {unavailable && <> <Link to={`/rooms/${stay.roomId}`} className="underline">Choose other dates</Link></>}
+                            </div>
+                        )}
 
                         <form onSubmit={handleSubmit} className="space-y-6">
                             <div>
-                                <label className="block text-xs uppercase tracking-widest font-bold text-gray-500 mb-2">Full Name</label>
-                                <input
-                                    type="text"
-                                    required
-                                    className="w-full bg-gray-50 border border-gray-200 p-3 focus:outline-none focus:border-primary transition-colors"
-                                    value={formData.name}
-                                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                                />
+                                <label htmlFor="co-name" className={labelClass}>Full Name</label>
+                                <input id="co-name" type="text" required minLength={2} maxLength={100} autoComplete="name" className={inputClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                             </div>
                             <div>
-                                <label className="block text-xs uppercase tracking-widest font-bold text-gray-500 mb-2">Email Address</label>
-                                <input
-                                    type="email"
-                                    required
-                                    className="w-full bg-gray-50 border border-gray-200 p-3 focus:outline-none focus:border-primary transition-colors"
-                                    value={formData.email}
-                                    onChange={e => setFormData({ ...formData, email: e.target.value })}
-                                />
+                                <label htmlFor="co-email" className={labelClass}>Email Address</label>
+                                <input id="co-email" type="email" required maxLength={254} autoComplete="email" className={inputClass} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
                             </div>
                             <div>
-                                <label className="block text-xs uppercase tracking-widest font-bold text-gray-500 mb-2">Phone Number</label>
-                                <input
-                                    type="tel"
-                                    required
-                                    className="w-full bg-gray-50 border border-gray-200 p-3 focus:outline-none focus:border-primary transition-colors"
-                                    value={formData.phone}
-                                    onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                                />
+                                <label htmlFor="co-phone" className={labelClass}>Phone Number</label>
+                                <input id="co-phone" type="tel" required pattern="[\+0-9\(\)\-\s\.]{6,25}" title="Digits, spaces and + - ( ) only" autoComplete="tel" className={inputClass} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 98765 43210" />
                             </div>
 
-                            <div className="flex items-start gap-3 p-4 bg-gray-50 border border-gray-100 rounded-lg">
-                                <input
-                                    type="checkbox"
-                                    id="terms"
-                                    required
-                                    className="mt-1 w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary"
-                                    checked={termsAccepted}
-                                    onChange={(e) => setTermsAccepted(e.target.checked)}
-                                />
-                                <label htmlFor="terms" className="text-sm text-gray-600 leading-relaxed">
-                                    I agree to the <a href="/terms" target="_blank" className="text-primary underline hover:text-secondary">Terms & Conditions</a>, Cancellation Policy, and Important Notes.
+                            <div className="flex items-start gap-3 rounded-lg border border-gray-100 bg-gray-50 p-4">
+                                <input type="checkbox" id="terms" required className="mt-1 h-4 w-4 accent-primary" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} />
+                                <label htmlFor="terms" className="text-sm leading-relaxed text-gray-600">
+                                    I agree to the <a href="/terms" target="_blank" rel="noopener" className="text-primary underline hover:text-secondary">Terms &amp; Conditions</a>, Cancellation Policy and Important Notes.
                                 </label>
                             </div>
 
                             <button
                                 type="submit"
-                                disabled={loading || !termsAccepted}
-                                className="w-full btn-primary py-4 mt-4 disabled:opacity-50 disabled:cursor-not-allowed"
+                                disabled={booking.isPending || !termsAccepted || unavailable}
+                                className="btn-primary mt-4 w-full py-4 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                                {loading ? 'Processing...' : 'Submit Request'}
+                                {booking.isPending ? <><Loader2 size={18} className="animate-spin" aria-hidden="true" /> Sending request…</> : 'Submit Request'}
                             </button>
                         </form>
                     </div>
 
-                    {/* Summary */}
                     <div className="md:col-span-2">
-                        <div className="bg-secondary text-white p-8 sticky top-32">
-                            <h3 className="text-xl mb-6 text-primary">Booking Summary</h3>
-                            {room && (
-                                <>
+                        <div className="sticky top-32 bg-secondary p-8 text-white">
+                            <h2 className="mb-6 text-xl text-primary">Booking Summary</h2>
+                            {roomResult.isPending ? (
+                                <p className="text-sm text-gray-400">Loading…</p>
+                            ) : !room ? (
+                                <p className="text-sm text-gray-400">This room could not be loaded. <Link to="/rooms" className="underline">See all rooms</Link></p>
+                            ) : (
+                                <dl>
                                     <div className="mb-4">
-                                        <div className="text-xs uppercase tracking-widest text-gray-400 mb-1">Room</div>
-                                        <div className="text-lg font-medium">{room.name}</div>
+                                        <dt className="mb-1 text-xs uppercase tracking-widest text-gray-400">Room</dt>
+                                        <dd className="text-lg font-medium">{room.name}</dd>
                                     </div>
-                                    <div className="mb-4 flex flex-col gap-2 border-t border-white/10 pt-4">
-                                        <div className="flex justify-between text-sm">
-                                            <span className="text-gray-400">Check In</span>
-                                            <span>{checkIn}</span>
+                                    <div className="mb-4 flex flex-col gap-2 border-t border-white/10 pt-4 text-sm">
+                                        <div className="flex justify-between"><dt className="text-gray-400">Check in</dt><dd>{formatDay(stay.checkIn)}</dd></div>
+                                        <div className="flex justify-between"><dt className="text-gray-400">Check out</dt><dd>{formatDay(stay.checkOut)}</dd></div>
+                                        <div className="flex justify-between"><dt className="text-gray-400">Nights</dt><dd>{nights}</dd></div>
+                                        <div className="flex justify-between">
+                                            <dt className="text-gray-400">Guests</dt>
+                                            <dd>{stay.adults} adult{stay.adults > 1 ? 's' : ''}{stay.children ? `, ${stay.children} child${stay.children > 1 ? 'ren' : ''}` : ''}</dd>
                                         </div>
-                                        <div className="flex justify-between text-sm">
-                                            <span className="text-gray-400">Check Out</span>
-                                            <span>{checkOut}</span>
-                                        </div>
-                                        <div className="flex justify-between text-sm">
-                                            <span className="text-gray-400">Guests</span>
-                                            <span>{Number(adults) + Number(children)} Guests</span>
-                                        </div>
-                                        <div className="flex justify-between text-sm">
-                                            <span className="text-gray-400">Meal Plan</span>
-                                            <span>{mealPlan}</span>
-                                        </div>
-                                        {Number(extraBeds) > 0 && (
-                                            <div className="flex justify-between text-sm text-primary">
-                                                <span className="text-gray-400">Extra Bed</span>
-                                                <span>{extraBeds} (+₹{room.priceExtraBed})</span>
-                                            </div>
+                                        <div className="flex justify-between"><dt className="text-gray-400">Meal plan</dt><dd>{stay.mealPlan}</dd></div>
+                                        {stay.extraBeds > 0 && (
+                                            <div className="flex justify-between"><dt className="text-gray-400">Extra bed</dt><dd>{stay.extraBeds} × {formatInr(room.priceExtraBed)}/night</dd></div>
                                         )}
                                     </div>
-                                    <div className="border-t border-white/10 pt-4 mt-2">
-                                        <div className="flex justify-between items-center">
-                                            <span className="text-gray-400 text-sm">Total Estimate</span>
-                                            {/* Logic duplicated for visual display - ideally helper */}
-                                            <span className="text-2xl font-serif text-primary">
-                                                ₹{(() => {
-                                                    const nights = checkIn && checkOut ? Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24)) : 0;
-                                                    let price = room.price;
-                                                    if (mealPlan === 'EP') price = room.priceEP || room.price;
-                                                    if (mealPlan === 'MAP') price = room.priceMAP || room.price;
-
-                                                    let total = nights * Number(price);
-                                                    if (Number(extraBeds) > 0 && room.priceExtraBed) {
-                                                        total += (Number(extraBeds) * Number(room.priceExtraBed) * nights);
-                                                    }
-                                                    return total;
-                                                })()}
-                                            </span>
-                                        </div>
+                                    <div className="mt-2 flex items-center justify-between border-t border-white/10 pt-4">
+                                        <dt className="text-sm text-gray-400">Total</dt>
+                                        <dd className="font-serif text-2xl text-primary">
+                                            {availability.isPending ? '…' : quote ? formatInr(quote.total) : '—'}
+                                        </dd>
                                     </div>
-                                </>
+                                    <p className="mt-2 text-xs text-gray-400">No payment is taken online. Our team will contact you about payment (cash or UPI).</p>
+                                </dl>
                             )}
                         </div>
                     </div>

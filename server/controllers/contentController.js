@@ -1,97 +1,85 @@
 const SiteContent = require('../models/SiteContent');
-const path = require('path');
-const fs = require('fs');
+const asyncHandler = require('../middleware/asyncHandler');
+const { VIDEO_TYPES } = require('../middleware/upload');
+const { storeImage, storeVideo, cleanupTempFiles } = require('../utils/images');
+const { mediaUrl } = require('../utils/schemas');
 
-// @desc    Get content by page
+const MAX_SLIDESHOW_IMAGES = 60;
+
+function parseExistingImages(raw) {
+    if (raw === undefined) return undefined;
+    let list = raw;
+    if (typeof raw === 'string') {
+        try {
+            list = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+    }
+    if (!Array.isArray(list)) return [];
+    // Only keep values that look like real image links.
+    return list.filter((url) => typeof url === 'string' && !mediaUrl.validate(url).error);
+}
+
+// @desc    Get all sections of a page
 // @route   GET /api/content/:page
 // @access  Public
-exports.getPageContent = async (req, res) => {
-    try {
-        const content = await SiteContent.find({ page: req.params.page });
-        res.status(200).json({ success: true, data: content });
-    } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
-    }
-};
+exports.getPageContent = asyncHandler(async (req, res) => {
+    const content = await SiteContent.find({ page: req.params.page }).lean();
+    res.json({ success: true, data: content });
+});
 
-// @desc    Update or Create Section Content
+// @desc    Create or update one section of a page
 // @route   PUT /api/content/:page/:section
 // @access  Private/Admin
-exports.updateSectionContent = async (req, res) => {
+exports.updateSectionContent = asyncHandler(async (req, res) => {
     const { page, section } = req.params;
-    const { type, videoUrl, title, subtitle, description, existingImages } = req.body;
+    const files = req.files || [];
 
     try {
-        let contentConfig = await SiteContent.findOne({ page, section });
+        const { type, videoUrl, title, subtitle, description } = req.body;
+        const existingImages = parseExistingImages(req.body.existingImages);
 
-        if (!contentConfig) {
-            contentConfig = new SiteContent({ page, section });
-        }
-
-        // Update fields
-        if (type) contentConfig.type = type;
-        if (videoUrl !== undefined) contentConfig.videoUrl = videoUrl;
-        if (title !== undefined) contentConfig.title = title;
-        if (subtitle !== undefined) contentConfig.subtitle = subtitle;
-        if (description !== undefined) contentConfig.description = description;
-
-        // Handle Images
-        // existingImages might be passed as JSON string or array
-        let currentImages = [];
-        if (existingImages) {
-            try {
-                const parsed = Array.isArray(existingImages) ? existingImages : JSON.parse(existingImages);
-                currentImages = Array.isArray(parsed) ? parsed : [];
-            } catch (e) {
-                console.error("JSON Parse Error for existingImages:", e);
-                currentImages = [];
+        // Optimise uploads one at a time to keep memory use low.
+        const newImages = [];
+        let newVideo = null;
+        for (const file of files) {
+            if (VIDEO_TYPES.test(file.mimetype)) {
+                newVideo = await storeVideo(file, 'video');
+            } else {
+                newImages.push(await storeImage(file, 'content'));
             }
         }
 
-        // Add new uploaded files
-        let newImages = [];
-        if (req.files) {
-            newImages = req.files.map(file => `/uploads/${file.filename}`);
+        let config = await SiteContent.findOne({ page, section });
+        if (!config) config = new SiteContent({ page, section });
+
+        if (type) config.type = type;
+        if (title !== undefined) config.title = title;
+        if (subtitle !== undefined) config.subtitle = subtitle;
+        if (description !== undefined) config.description = description;
+        if (videoUrl !== undefined) config.videoUrl = videoUrl;
+
+        const kept = existingImages ?? config.images ?? [];
+        if (config.type === 'image') {
+            // A single-image section: a new upload replaces the current picture.
+            config.images = newImages.length ? [newImages[0]] : kept.slice(0, 1);
+        } else if (config.type === 'slideshow') {
+            config.images = [...kept, ...newImages].slice(0, MAX_SLIDESHOW_IMAGES);
+        } else if (existingImages !== undefined || newImages.length) {
+            config.images = [...kept, ...newImages].slice(0, MAX_SLIDESHOW_IMAGES);
         }
 
-        // Combine logic: 
-        // If it's a slideshow, we might want to append or replace. 
-        // For simplicity: If 'existingImages' is provided, we treat that as the "kept" images.
-        // Then we append new ones. 
-        // If type is 'video', images might be ignored or cleared depending on logic, but we'll modify to keep them just in case user switches back.
-
-        // However, user requirement says "option for 8 - 10 images".
-        // Let's assume we replace the list with provided + new.
-
-        if (type === 'slideshow' || type === 'image') {
-            // If this is a fresh update, we rely on the client to tell us which old images to keep.
-            // If req.body.existingImages is not sent, we might assume clear all? 
-            // To be safe: if existingImages is undefined, keep OLD images. If it's sent (even empty), use it.
-
-            if (existingImages !== undefined) {
-                contentConfig.images = [...currentImages, ...newImages];
-            } else if (newImages.length > 0) {
-                contentConfig.images = [...(contentConfig.images || []), ...newImages];
-            }
+        if (newVideo) {
+            config.videoUrl = newVideo;
+            config.type = 'video';
         }
 
-        // Special case for video: if video file uploaded? 
-        // User asked: "option for adding video" -> "when ever he likes to add video there should be option for add video as hero"
-        // If a video file is uploaded, we save it to videoUrl
-        if (req.files && req.files.length > 0) {
-            const videoFile = req.files.find(f => f.mimetype.startsWith('video'));
-            if (videoFile) {
-                contentConfig.videoUrl = `/uploads/${videoFile.filename}`;
-                contentConfig.type = 'video'; // Force type switch if video uploaded
-            }
-        }
+        config.updatedAt = Date.now();
+        await config.save();
 
-        contentConfig.updatedAt = Date.now();
-        await contentConfig.save();
-
-        res.status(200).json({ success: true, data: contentConfig });
-    } catch (err) {
-        console.error(err);
-        res.status(500).json({ success: false, error: err.message });
+        res.json({ success: true, data: config });
+    } finally {
+        await cleanupTempFiles(files);
     }
-};
+});

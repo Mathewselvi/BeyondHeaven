@@ -1,21 +1,35 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--seo:start-->
+    <title data-seo>Beyond Heaven Munnar | Luxury Resort with Infinity Pool &amp; Valley Views</title>
+    <meta data-seo name="description" content="Beyond Heaven is a boutique resort on Bison Valley Road, Munnar, Kerala, with an infinity pool, mountain-view huts, superior rooms and private villas. Book direct for the best rates." />
+    <!--seo:end-->
+    <meta name="theme-color" content="#000000" />
+    <meta name="format-detection" content="telephone=no" />
 
-<head>
-  <meta charset="UTF-8" />
-  <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Beyond Heaven</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
-    rel="stylesheet">
-</head>
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/icons/favicon-96.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
 
-<body>
-  <div id="root"></div>
-  <script type="module" src="/src/main.jsx"></script>
-</body>
+    <!-- Start connecting to the API and image server while the page loads -->
+    <link rel="preconnect" href="%VITE_SERVER_URL%" />
+    <link rel="preconnect" href="%VITE_SERVER_URL%" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&family=Playfair+Display:ital,wght@0,400..700;1,400..700&display=swap" />
+    <!--site-jsonld-->
+  </head>
 
+  <body>
+    <div id="root"></div>
+    <!--app-state-->
+    <noscript>
+      <p style="padding:1rem;text-align:center;font-family:sans-serif">Please enable JavaScript to book a stay. You can also call us on +91 96330 35175.</p>
+    </noscript>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
 </html>

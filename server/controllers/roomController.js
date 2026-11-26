@@ -1,126 +1,111 @@
 const Room = require('../models/Room');
-const Property = require('../models/Property');
 const Booking = require('../models/Booking');
+const asyncHandler = require('../middleware/asyncHandler');
+const { isAdmin } = require('../middleware/auth');
+const { isBlocked, nightsBetween } = require('../utils/dates');
+const { isValidObjectId } = require('../utils/helpers');
 
-// @desc    Get all rooms (with optional availability filter)
+const ACTIVE_STATUSES = ['pending', 'confirmed'];
+
+// Internal notes on blocked dates (e.g. "owner's family visit") are for staff only.
+function publicRoom(room) {
+    return {
+        ...room,
+        unavailableDates: (room.unavailableDates || []).map(({ from, to, _id }) => ({ _id, from, to }))
+    };
+}
+
+function present(rooms, req) {
+    return isAdmin(req) ? rooms : rooms.map(publicRoom);
+}
+
+// @desc    List rooms, optionally only those free for a stay and a party size
 // @route   GET /api/rooms
 // @access  Public
-exports.getRooms = async (req, res, next) => {
-    try {
-        const { checkIn, checkOut, guests, adults, children } = req.query;
+exports.getRooms = asyncHandler(async (req, res) => {
+    const { checkIn, checkOut, guests, adults, children } = req.validatedQuery || {};
 
-        let query = {};
-
-        // Calculate total guests
-        let totalGuests = 0;
-        if (guests) totalGuests = Number(guests);
-        if (adults) totalGuests = Number(adults);
-        if (children) totalGuests += Number(children);
-
-        // Filter by Guests capacity
-        if (totalGuests > 0) {
-            // Logic: Normal capacity check OR Extra Bed logic (Capacity 3 can fit 4)
-            // "capacity will be 3 and if 4 will be given extra bed"
-            query.$or = [
-                { maxGuests: { $gte: totalGuests } },
-                {
-                    maxGuests: { $gte: 3 },
-                    $expr: { $eq: [4, totalGuests] } // Only allow extra bed for 4 guests scenario fitting in 3-capacity room
-                }
-            ];
-        }
-
-        // 1. Get initial list of matching rooms (by capacity, etc.)
-        let rooms = await Room.find(query).populate('propertyId', 'name location');
-
-        // 2. Filter by Availability if dates provided
-        if (checkIn && checkOut) {
-            const start = new Date(checkIn);
-            const end = new Date(checkOut);
-
-            // Find bookings that overlap with requested dates
-            const overlappingBookings = await Booking.find({
-                status: { $in: ['pending', 'confirmed'] },
-                $or: [
-                    { 'dates.checkIn': { $lt: end }, 'dates.checkOut': { $gt: start } }
-                ]
-            }).select('room');
-
-            const bookedRoomIds = overlappingBookings.map(b => b.room.toString());
-
-            // Filter out booked rooms
-            rooms = rooms.filter(room => !bookedRoomIds.includes(room._id.toString()));
-        }
-
-        res.status(200).json({ success: true, count: rooms.length, data: rooms });
-    } catch (err) {
-        next(err);
+    const partySize = adults !== undefined ? adults + (children || 0) : (guests || 0);
+    const query = {};
+    if (partySize > 0) {
+        // A room fits the party, or fits it with one extra bed when the room offers extra beds.
+        query.$or = [
+            { maxGuests: { $gte: partySize } },
+            { maxGuests: { $gte: partySize - 1 }, priceExtraBed: { $gt: 0 } }
+        ];
     }
-};
 
-// @desc    Get single room
+    let rooms = await Room.find(query).populate('propertyId', 'name location').sort('price').lean();
+
+    if (checkIn && checkOut && nightsBetween(checkIn, checkOut) > 0) {
+        const overlapping = await Booking.find({
+            room: { $in: rooms.map((r) => r._id) },
+            status: { $in: ACTIVE_STATUSES },
+            'dates.checkIn': { $lt: checkOut },
+            'dates.checkOut': { $gt: checkIn }
+        }).select('room').lean();
+
+        const bookedCount = new Map();
+        for (const b of overlapping) {
+            const key = String(b.room);
+            bookedCount.set(key, (bookedCount.get(key) || 0) + 1);
+        }
+
+        rooms = rooms.filter((room) => (
+            (bookedCount.get(String(room._id)) || 0) < (room.quantity || 1) && !isBlocked(room, checkIn, checkOut)
+        ));
+    }
+
+    res.json({ success: true, count: rooms.length, data: present(rooms, req) });
+});
+
+// @desc    Get a single room
 // @route   GET /api/rooms/:id
 // @access  Public
-exports.getRoom = async (req, res, next) => {
-    try {
-        const room = await Room.findById(req.params.id).populate('propertyId');
-        if (!room) {
-            return res.status(404).json({ success: false, message: 'Room not found' });
-        }
-        res.status(200).json({ success: true, data: room });
-    } catch (err) {
-        next(err);
+exports.getRoom = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) {
+        return res.status(404).json({ success: false, message: 'Room not found' });
     }
-};
+    const room = await Room.findById(req.params.id).populate('propertyId', 'name location description amenities').lean();
+    if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
 
-// @desc    Create new room
+    res.json({ success: true, data: isAdmin(req) ? room : publicRoom(room) });
+});
+
+// @desc    Create a room
 // @route   POST /api/rooms
-// @access  Private (Admin)
-exports.createRoom = async (req, res, next) => {
-    try {
-        const room = await Room.create(req.body);
-        res.status(201).json({ success: true, data: room });
-    } catch (err) {
-        next(err);
-    }
-};
+// @access  Private/Admin
+exports.createRoom = asyncHandler(async (req, res) => {
+    const room = await Room.create(req.body);
+    res.status(201).json({ success: true, data: room });
+});
 
-// @desc    Update room
+// @desc    Update a room
 // @route   PUT /api/rooms/:id
-// @access  Private (Admin)
-exports.updateRoom = async (req, res, next) => {
-    try {
-        const room = await Room.findByIdAndUpdate(req.params.id, req.body, {
-            new: true,
-            runValidators: true
-        });
-        if (!room) {
-            return res.status(404).json({ success: false, message: 'Room not found' });
-        }
-        res.status(200).json({ success: true, data: room });
-    } catch (err) {
-        next(err);
+// @access  Private/Admin
+exports.updateRoom = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) {
+        return res.status(404).json({ success: false, message: 'Room not found' });
     }
-};
+    const room = await Room.findByIdAndUpdate(req.params.id, req.body, {
+        new: true,
+        runValidators: true
+    });
+    if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
+    res.json({ success: true, data: room });
+});
 
-// @desc    Delete room
+// @desc    Delete a room and its bookings
 // @route   DELETE /api/rooms/:id
-// @access  Private (Admin)
-// @desc    Delete room
-// @route   DELETE /api/rooms/:id
-// @access  Private (Admin)
-exports.deleteRoom = async (req, res, next) => {
-    try {
-        // Cascade Delete: Delete all associated bookings first
-        const Booking = require('../models/Booking');
-        await Booking.deleteMany({ room: req.params.id });
-
-        const room = await Room.findByIdAndDelete(req.params.id);
-        if (!room) {
-            return res.status(404).json({ success: false, message: 'Room not found' });
-        }
-        res.status(200).json({ success: true, data: {} });
-    } catch (err) {
-        next(err);
+// @access  Private/Admin
+exports.deleteRoom = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) {
+        return res.status(404).json({ success: false, message: 'Room not found' });
     }
-};
+    const room = await Room.findById(req.params.id);
+    if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
+
+    await Booking.deleteMany({ room: room._id });
+    await room.deleteOne();
+    res.json({ success: true, data: {} });
+});

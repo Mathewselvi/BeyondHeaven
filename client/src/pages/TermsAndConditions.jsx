@@ -1,18 +1,13 @@
-import React from 'react';
-import { motion } from 'framer-motion';
 import SEO from '../components/SEO';
 
 const TermsAndConditions = () => {
     return (
-        <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="pt-32 pb-20 min-h-screen bg-slate-50"
-        >
+        <div className="pt-32 pb-20 min-h-screen bg-slate-50">
             <SEO
-                title="Terms & Conditions | Beyond Heaven"
-                description="Read our terms and conditions, cancellation policy, and important notes regarding your stay at Beyond Heaven."
+                title="Terms & Cancellation Policy"
+                description="Booking terms, cancellation and refund policy, check-in rules and important notes for your stay at Beyond Heaven, Munnar."
+                path="/terms"
+                breadcrumbs={[{ name: 'Terms & Conditions', path: '/terms' }]}
             />
 
             <div className="container-custom max-w-4xl mx-auto">
@@ -89,7 +84,7 @@ const TermsAndConditions = () => {
                     </div>
                 </div>
             </div>
-        </motion.div>
+        </div>
     );
 };
 

@@ -10,4 +10,6 @@ const MessageSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 
+MessageSchema.index({ createdAt: -1 });
+
 module.exports = mongoose.model('Message', MessageSchema);

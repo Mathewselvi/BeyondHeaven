@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
-import api, { getServerUrl } from "../../utils/api";
-import { Save, Upload, Video, Image as ImageIcon, Trash2, Plus, Layout, Type } from 'lucide-react';
-import AdminLayout from "../../components/AdminLayout";
+import { useState, useEffect, useRef } from 'react';
+import api, { getErrorMessage } from '../../utils/api';
+import { getImageUrl } from '../../utils/images';
+import { Save, Upload, Video, Image as ImageIcon, Trash2, Plus, Type } from 'lucide-react';
 
 // Configuration for available sections per page
 const SECTIONS_CONFIG = {
@@ -22,85 +22,65 @@ const SECTIONS_CONFIG = {
     ]
 };
 
+const EMPTY_CONTENT = { type: 'image', videoUrl: '', images: [], title: '', subtitle: '', description: '' };
+
 const AdminSiteContent = () => {
     const [activePage, setActivePage] = useState('home');
     const [activeSection, setActiveSection] = useState(SECTIONS_CONFIG['home'][0].id);
 
-    const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-
-    const serverUrl = getServerUrl();
+    const [reloadCount, setReloadCount] = useState(0);
+    const [loadedKey, setLoadedKey] = useState(null);
+    const requestKey = `${activePage}/${activeSection}#${reloadCount}`;
+    const loading = loadedKey !== requestKey;
 
     // Content State
-    const [contentData, setContentData] = useState({
-        type: 'image',
-        videoUrl: '',
-        images: [],
-        title: '',
-        subtitle: '',
-        description: ''
-    });
-
+    const [contentData, setContentData] = useState(EMPTY_CONTENT);
     const [selectedFiles, setSelectedFiles] = useState([]);
     const [previewUrls, setPreviewUrls] = useState([]);
 
-    useEffect(() => {
-        // Reset section when page changes
-        setActiveSection(SECTIONS_CONFIG[activePage][0].id);
-    }, [activePage]);
-
-    useEffect(() => {
-        fetchContent();
-    }, [activePage, activeSection]);
-
-    const fetchContent = async () => {
-        const config = SECTIONS_CONFIG[activePage].find(s => s.id === activeSection);
-        if (!config) return; // Wait for section to update
-
-        setLoading(true);
-        try {
-            // Fetch all content for the page
-            const res = await api.get(`/content/${activePage}`);
-            const sectionData = res.data.data.find(c => c.section === activeSection);
-
-            if (sectionData) {
-                // Force type to be one of the allowed types if mismatch exists
-                if (!config.allowedTypes.includes(sectionData.type)) {
-                    sectionData.type = config.allowedTypes[0];
-                }
-                setContentData(sectionData);
-            } else {
-                // Reset to default if no data exists yet
-                setContentData({
-                    type: config.allowedTypes[0],
-                    videoUrl: '',
-                    images: [],
-                    title: '',
-                    subtitle: '',
-                    description: ''
-                });
-            }
-            // Clear files
-            setSelectedFiles([]);
-            setPreviewUrls([]);
-        } catch (error) {
-            console.error(error);
-        } finally {
-            setLoading(false);
-        }
+    const selectPage = (page) => {
+        setActivePage(page);
+        setActiveSection(SECTIONS_CONFIG[page][0].id);
     };
+
+    useEffect(() => {
+        const config = SECTIONS_CONFIG[activePage].find((s) => s.id === activeSection);
+        if (!config) return undefined;
+        let active = true; // ignore this response if the admin switches section first
+        api.get(`/content/${activePage}`)
+            .then((res) => {
+                if (!active) return;
+                const sectionData = (res.data.data || []).find((c) => c.section === activeSection);
+                setContentData(sectionData
+                    ? { ...EMPTY_CONTENT, ...sectionData, type: config.allowedTypes.includes(sectionData.type) ? sectionData.type : config.allowedTypes[0] }
+                    : { ...EMPTY_CONTENT, type: config.allowedTypes[0] });
+                setSelectedFiles([]);
+                setPreviewUrls([]);
+            })
+            .catch((error) => active && alert(getErrorMessage(error, 'Could not load this section.')))
+            .finally(() => active && setLoadedKey(requestKey));
+        return () => { active = false; };
+    }, [activePage, activeSection, requestKey]);
+
+    // Free the memory used by local previews when the page closes.
+    const createdPreviews = useRef([]);
+    useEffect(() => () => createdPreviews.current.forEach((url) => URL.revokeObjectURL(url)), []);
 
     const handleFileChange = (e) => {
         const files = Array.from(e.target.files);
+        e.target.value = ''; // allow choosing the same file again
 
         if (contentData.type === 'slideshow') {
             setSelectedFiles(prev => [...prev, ...files]);
             const newPreviews = files.map(file => URL.createObjectURL(file));
+            createdPreviews.current.push(...newPreviews);
             setPreviewUrls(prev => [...prev, ...newPreviews]);
         } else {
             // Single image/video: replace
             setSelectedFiles(files);
             const newPreviews = files.map(file => URL.createObjectURL(file));
+            createdPreviews.current.push(...newPreviews);
             setPreviewUrls(newPreviews);
         }
     };
@@ -121,20 +101,11 @@ const AdminSiteContent = () => {
         });
 
         try {
-            await api.put(
-                `/content/${activePage}/${activeSection}`,
-                formData,
-                {
-                    headers: {
-                        'Content-Type': 'multipart/form-data'
-                    }
-                }
-            );
-            alert('Content Updated Successfully');
-            fetchContent();
+            await api.put(`/content/${activePage}/${activeSection}`, formData, { timeout: 5 * 60 * 1000 });
+            alert('Content updated successfully');
+            setReloadCount((n) => n + 1);
         } catch (error) {
-            console.error(error);
-            alert('Failed to update content');
+            alert(getErrorMessage(error, 'Failed to update content'));
         } finally {
             setSaving(false);
         }
@@ -153,7 +124,7 @@ const AdminSiteContent = () => {
                 {Object.keys(SECTIONS_CONFIG).map(page => (
                     <button
                         key={page}
-                        onClick={() => setActivePage(page)}
+                        onClick={() => selectPage(page)}
                         className={`pb-3 px-2 text-sm font-bold uppercase tracking-wider transition-colors border-b-2 ${activePage === page
                             ? 'border-primary text-primary'
                             : 'border-transparent text-gray-400 hover:text-gray-600'
@@ -247,16 +218,16 @@ const AdminSiteContent = () => {
 
                                     {contentData.type === 'video' ? (
                                         <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center bg-gray-50 hover:bg-white transition-colors">
-                                            <input type="file" accept="video/*" onChange={handleFileChange} className="hidden" id="asset-upload" />
+                                            <input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={handleFileChange} className="hidden" id="asset-upload" />
                                             <label htmlFor="asset-upload" className="cursor-pointer flex flex-col items-center">
                                                 <Upload size={32} className="text-gray-400 mb-2" />
-                                                <span className="text-primary font-medium">Click to upload video (Max 50MB)</span>
+                                                <span className="text-primary font-medium">Click to upload a video (MP4 recommended, max 60 MB)</span>
                                             </label>
 
                                             {/* Preview Existing Video */}
                                             {contentData.videoUrl && !selectedFiles.length && (
                                                 <div className="mt-4 max-w-md mx-auto">
-                                                    <video src={`${serverUrl}${contentData.videoUrl}`} className="w-full rounded-lg shadow-sm" controls />
+                                                    <video src={getImageUrl(contentData.videoUrl)} className="w-full rounded-lg shadow-sm" controls preload="metadata" />
                                                     <p className="text-xs text-gray-400 mt-2">Current Video</p>
                                                 </div>
                                             )}
@@ -268,11 +239,12 @@ const AdminSiteContent = () => {
                                                 {/* Existing Images */}
                                                 {contentData.images && contentData.images.map((img, idx) => (
                                                     <div key={idx} className="relative group rounded-lg overflow-hidden h-32 bg-gray-100">
-                                                        <img src={`${serverUrl}${img}`} alt="" loading="lazy" className="w-full h-full object-cover" />
+                                                        <img src={getImageUrl(img)} alt="" loading="lazy" className="w-full h-full object-cover" />
                                                         <button
                                                             type="button"
                                                             onClick={() => setContentData({ ...contentData, images: contentData.images.filter((_, i) => i !== idx) })}
-                                                            className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-md"
+                                                            className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full opacity-100 md:opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shadow-md"
+                                                            aria-label="Remove image"
                                                         >
                                                             <Trash2 size={14} />
                                                         </button>
@@ -295,7 +267,7 @@ const AdminSiteContent = () => {
                                                         <input
                                                             type="file"
                                                             multiple={contentData.type === 'slideshow'}
-                                                            accept="image/*"
+                                                            accept="image/jpeg,image/png,image/webp,image/avif"
                                                             onChange={handleFileChange}
                                                             className="hidden"
                                                         />

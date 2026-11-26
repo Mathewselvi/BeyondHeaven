@@ -1,50 +1,57 @@
 import { Component } from 'react';
 import { AlertCircle } from 'lucide-react';
+import { reloadOnce } from '../lib/boot';
+
+// After a new version is deployed, a page left open may ask for code files that
+// no longer exist. Loading the latest version fixes it, so do that automatically.
+// Chrome: "Failed to fetch dynamically imported module", Firefox: "error loading
+// dynamically imported module", Safari: "Importing a module script failed".
+const isStaleChunkError = (error) => /dynamically imported module|Importing a module script failed/i.test(String(error?.message || error));
 
 class ErrorBoundary extends Component {
     constructor(props) {
         super(props);
-        this.state = { hasError: false, error: null, errorInfo: null };
+        this.state = { error: null };
     }
 
     static getDerivedStateFromError(error) {
-        return { hasError: true };
+        return { error };
     }
 
     componentDidCatch(error, errorInfo) {
-        this.setState({ error, errorInfo });
-        console.error("Uncaught error:", error, errorInfo);
+        if (isStaleChunkError(error) && reloadOnce('chunk-error')) return;
+        console.error('Uncaught error:', error, errorInfo);
     }
 
     render() {
-        if (this.state.hasError) {
-            return (
-                <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-                    <div className="max-w-md w-full bg-white rounded-lg shadow-xl p-8 text-center">
-                        <div className="bg-red-50 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-6">
-                            <AlertCircle className="text-red-500 w-8 h-8" />
-                        </div>
-                        <h1 className="text-2xl font-serif text-gray-800 mb-4">Something went wrong</h1>
-                        <p className="text-gray-600 mb-8">
-                            We apologize for the inconvenience. A technical error has occurred.
-                        </p>
-                        <button
-                            onClick={() => window.location.reload()}
-                            className="bg-primary hover:bg-primary-dark text-white font-medium py-3 px-6 rounded transition-colors"
-                        >
-                            Refresh Page
-                        </button>
-                        {process.env.NODE_ENV === 'development' && this.state.error && (
-                            <div className="mt-8 text-left bg-gray-100 p-4 rounded text-xs overflow-auto max-h-48 text-red-800">
-                                <code className="font-mono">{this.state.error.toString()}</code>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            );
-        }
+        const { error } = this.state;
+        if (!error) return this.props.children;
 
-        return this.props.children;
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+                <div className="w-full max-w-md rounded-lg bg-white p-8 text-center shadow-xl">
+                    <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-red-50">
+                        <AlertCircle className="h-8 w-8 text-red-500" aria-hidden="true" />
+                    </div>
+                    <h1 className="mb-4 font-serif text-2xl text-gray-800">Something went wrong</h1>
+                    <p className="mb-8 text-gray-600">
+                        Sorry, this page could not be displayed. Please refresh, or contact us if it keeps happening.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="rounded bg-primary px-6 py-3 font-medium text-white transition-colors hover:bg-primary-dark"
+                    >
+                        Refresh page
+                    </button>
+                    {import.meta.env.DEV && (
+                        <pre className="mt-8 max-h-48 overflow-auto rounded bg-gray-100 p-4 text-left text-xs text-red-800">
+                            {String(error?.stack || error)}
+                        </pre>
+                    )}
+                </div>
+            </div>
+        );
     }
 }
 

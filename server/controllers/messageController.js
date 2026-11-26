@@ -1,77 +1,48 @@
 const Message = require('../models/Message');
 const asyncHandler = require('../middleware/asyncHandler');
-const sendEmail = require('../utils/sendEmail');
+const { queueEmail } = require('../utils/sendEmail');
+const { isValidObjectId } = require('../utils/helpers');
 
 // @desc    Get all messages
 // @route   GET /api/messages
-// @access  Private (Admin)
-exports.getMessages = asyncHandler(async (req, res, next) => {
-    const messages = await Message.find().sort('-createdAt');
-    res.status(200).json({ success: true, count: messages.length, data: messages });
+// @access  Private/Admin
+exports.getMessages = asyncHandler(async (req, res) => {
+    const messages = await Message.find().sort('-createdAt').lean();
+    res.json({ success: true, count: messages.length, data: messages });
 });
 
-// @desc    Create message
+// @desc    Contact form submission
 // @route   POST /api/messages
-// @access  Public
-exports.createMessage = asyncHandler(async (req, res, next) => {
+// @access  Public (rate limited)
+exports.createMessage = asyncHandler(async (req, res) => {
     const { name, email, subject, message, phone } = req.body;
+    const created = await Message.create({ name, email, subject, message, phone });
 
-    const newMessage = await Message.create({
-        name,
-        email,
-        subject,
-        message,
-        phone
-    });
+    queueEmail({
+        email: process.env.ADMIN_EMAIL || process.env.SMTP_EMAIL,
+        subject: `New Contact Request: ${subject}`,
+        message: `You have received a new message from the website contact form.\n\nName: ${name}\nEmail: ${email}\nPhone: ${phone || 'Not provided'}\nSubject: ${subject}\n\nMessage:\n${message}`
+    }, 'contact form notification');
 
-    // Send email to admin
-    const emailMessage = `
-        You have received a new message from the contact form:
-        \n
-        Name: ${name}
-        Email: ${email}
-        Phone: ${phone || 'Not provided'}
-        Subject: ${subject}
-        \n
-        Message:
-        ${message}
-    `;
+    res.status(201).json({ success: true, data: { _id: created._id } });
+});
 
-    try {
-        await sendEmail({
-            email: process.env.SMTP_EMAIL,
-            subject: `New Contact Request: ${subject}`,
-            message: emailMessage
-        });
-
-        // Also send confirmation to user (Optional but good practice)
-        /*
-        await sendEmail({
-            email: email,
-            subject: `We received your message: ${subject}`,
-            message: `Hi ${name},\n\nThank you for contacting BeyondHeaven. We have received your message and will get back to you shortly.\n\nBest Regards,\nBeyondHeaven Team`
-        });
-        */
-
-    } catch (err) {
-        console.error("Email sending failed:", err);
-        // We generally don't want to fail the request if email fails, but maybe log it
-    }
-
-    res.status(201).json({ success: true, data: newMessage });
+// @desc    Mark a message as read / unread
+// @route   PATCH /api/messages/:id
+// @access  Private/Admin
+exports.updateMessage = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Message not found' });
+    const updated = await Message.findByIdAndUpdate(req.params.id, { isRead: Boolean(req.body.isRead) }, { new: true }).lean();
+    if (!updated) return res.status(404).json({ success: false, message: 'Message not found' });
+    res.json({ success: true, data: updated });
 });
 
 // @desc    Delete message
 // @route   DELETE /api/messages/:id
-// @access  Private (Admin)
-exports.deleteMessage = asyncHandler(async (req, res, next) => {
-    const message = await Message.findById(req.params.id);
-
-    if (!message) {
-        res.status(404);
-        throw new Error('Message not found');
-    }
-
-    await message.deleteOne();
-    res.status(200).json({ success: true, data: {} });
+// @access  Private/Admin
+exports.deleteMessage = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Message not found' });
+    const deleted = await Message.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, message: 'Message not found' });
+    res.json({ success: true, data: {} });
 });
