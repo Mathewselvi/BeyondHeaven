@@ -43,6 +43,7 @@ function App() {
                         <Route path="gallery" element={<Pages.Gallery />} />
                         <Route path="contact" element={<Pages.Contact />} />
                         <Route path="terms" element={<Pages.Terms />} />
+                        <Route path="privacy-policy" element={<Pages.PrivacyPolicy />} />
                         <Route path="admin/login" element={<Pages.AdminLogin />} />
                         <Route path="*" element={<Pages.NotFound />} />
                     </Route>

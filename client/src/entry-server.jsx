@@ -23,7 +23,8 @@ export const PRERENDER_ROUTES = [
     { path: '/about', file: 'about.html', queries: () => [settingsQuery(), pageContentQuery('about')] },
     { path: '/gallery', file: 'gallery.html', queries: () => [settingsQuery(), pageContentQuery('gallery')] },
     { path: '/contact', file: 'contact.html', queries: () => [settingsQuery()] },
-    { path: '/terms', file: 'terms.html', queries: () => [settingsQuery()] }
+    { path: '/terms', file: 'terms.html', queries: () => [settingsQuery()] },
+    { path: '/privacy-policy', file: 'privacy-policy.html', queries: () => [settingsQuery()] }
 ];
 
 /** Room page files live in their own folder so no `rooms/` folder clashes with rooms.html. */

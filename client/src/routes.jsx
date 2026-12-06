@@ -28,6 +28,7 @@ export const About = lazyPage(() => import('./pages/About'));
 export const Gallery = lazyPage(() => import('./pages/Gallery'));
 export const Contact = lazyPage(() => import('./pages/Contact'));
 export const Terms = lazyPage(() => import('./pages/TermsAndConditions'));
+export const PrivacyPolicy = lazyPage(() => import('./pages/PrivacyPolicy'));
 export const NotFound = lazyPage(() => import('./pages/NotFound'));
 
 // Admin (never downloaded by regular visitors)
@@ -55,6 +56,7 @@ const PRELOAD_TABLE = [
     ['/gallery', [Gallery]],
     ['/contact', [Contact]],
     ['/terms', [Terms]],
+    ['/privacy-policy', [PrivacyPolicy]],
     ['/admin/login', [AdminLogin]],
     ['/admin/*', [AdminLayout]]
 ];

@@ -100,7 +100,10 @@ const Footer = () => {
                 <p>
                     &copy; <span suppressHydrationWarning>{new Date().getFullYear()}</span> Beyond Heaven Resort, Munnar. All rights reserved.
                 </p>
-                <Link to="/terms" className="mt-4 hover:text-white md:mt-0">Terms &amp; Cancellation Policy</Link>
+                <div className="mt-4 flex gap-6 md:mt-0">
+                    <Link to="/terms" className="hover:text-white">Terms &amp; Cancellation Policy</Link>
+                    <Link to="/privacy-policy" className="hover:text-white">Privacy Policy</Link>
+                </div>
             </div>
         </footer>
     );
