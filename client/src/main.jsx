@@ -6,7 +6,7 @@ import { hydrate } from '@tanstack/react-query';
 import App from './App';
 import AppProviders from './AppProviders';
 import { createQueryClient } from './lib/queryClient';
-import { preloadRoute } from './routes';
+import { preloadRoute, isKnownRoute, NOT_FOUND_PATH } from './routes';
 import { removeLegacyServiceWorker, reloadOnStaleChunks } from './lib/boot';
 import { canonicalPath } from './seo/meta';
 
@@ -39,7 +39,11 @@ const app = (
 );
 
 const path = canonicalPath(window.location.pathname);
-if (container.dataset.route === path && container.firstElementChild) {
+// 404.html is served at any unknown address and already shows NotFound. At an
+// address the app does know (a room added after the last build) it is replaced.
+const prerendered = container.dataset.route;
+const showsThisPage = prerendered === path || (prerendered === NOT_FOUND_PATH && !isKnownRoute(path));
+if (showsThisPage && container.firstElementChild) {
     // Prerendered page: load its code first so hydration happens in one pass.
     preloadRoute(path)
         .catch(() => {})
