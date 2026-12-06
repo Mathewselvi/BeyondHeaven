@@ -3,10 +3,19 @@
 
 Options -MultiViews -Indexes
 DirectoryIndex index.html
-ErrorDocument 404 /spa.html
+# Any address that is not a page answers 404 with this page (marked noindex).
+ErrorDocument 404 /404.html
 
 <IfModule mod_rewrite.c>
   RewriteEngine On
+
+  # One host: www.thebeyondheaven.com/<path> -> thebeyondheaven.com/<path>.
+  # .well-known/ is left alone so certificate checks for www keep working.
+  # (THE_REQUEST is the browser's request line: unlike REQUEST_URI it does not
+  # change when a missing file there is answered with 404.html.)
+  RewriteCond %{HTTP_HOST} ^www\.thebeyondheaven\.com(:[0-9]+)?$ [NC]
+  RewriteCond %{THE_REQUEST} !\s/\.well-known/
+  RewriteRule ^(.*)$ https://thebeyondheaven.com/$1 [R=301,L]
 
   # One address per page: /about/ -> /about
   RewriteCond %{REQUEST_FILENAME} !-d
@@ -16,8 +25,12 @@ ErrorDocument 404 /spa.html
   # room. This must come before the next rule: for /rooms/<id> the server
   # reports the file as "rooms" (rooms.html exists), so that rule would look for
   # rooms/<id>.html and answer 404. A room added since the last build has no file
-  # yet and also answers 404 (spa.html still shows it) until the site is rebuilt.
+  # yet and also answers 404 until the site is rebuilt (the browser still shows
+  # the room: 404.html loads the app, which renders it).
   RewriteRule ^rooms/([a-fA-F0-9]{24})$ /_rooms/$1.html [L]
+
+  # The page shells are not pages of their own: /404, /spa and /index answer 404.
+  RewriteRule ^(404|spa|index)$ - [L]
 
   # Prerendered pages: /about -> about.html (the address bar keeps /about)
   RewriteCond %{REQUEST_FILENAME} !-f
@@ -31,9 +44,12 @@ ErrorDocument 404 /spa.html
   RewriteCond %{REQUEST_URI} \.[A-Za-z0-9]{1,10}$
   RewriteRule ^ - [L]
 
-  # Everything else (search, checkout, admin, unknown pages) is rendered in the
-  # browser.
-  RewriteRule ^ spa.html [L]
+  # Pages rendered only in the browser get the app shell. Keep this list in step
+  # with the routes in src/App.jsx (src/tests/routing.test.js checks it).
+  RewriteRule ^(search|checkout|admin(/.*)?)$ spa.html [L]
+
+  # Anything else is not a page: nothing is rewritten, so the server answers
+  # 404 with 404.html (ErrorDocument above).
 </IfModule>
 
 <IfModule mod_headers.c>

@@ -61,9 +61,25 @@ const PRELOAD_TABLE = [
     ['/admin/*', [AdminLayout]]
 ];
 
+/** Path patterns of every page in src/App.jsx. */
+export const ROUTE_PATTERNS = PRELOAD_TABLE.map(([pattern]) => pattern);
+
+const findRoute = (pathname) => PRELOAD_TABLE.find(([pattern]) => matchPath(pattern, pathname));
+
+/**
+ * Where the "page not found" page is prerendered (404.html). public/.htaccess
+ * serves that file, with status 404, for every address that is not a page.
+ */
+export const NOT_FOUND_PATH = '/404';
+
+/** True if `pathname` is one of the app's pages; anything else shows NotFound. */
+export function isKnownRoute(pathname) {
+    return Boolean(findRoute(pathname));
+}
+
 /** Download the code for the page at `pathname` (used before hydrating). */
 export function preloadRoute(pathname) {
-    const match = PRELOAD_TABLE.find(([pattern]) => matchPath(pattern, pathname));
+    const match = findRoute(pathname);
     const pages = match ? match[1] : [NotFound];
     return Promise.all(pages.map((page) => page.preload()));
 }

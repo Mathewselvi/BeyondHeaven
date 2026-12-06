@@ -10,7 +10,7 @@ import AppProviders from './AppProviders';
 import { SeoCollectorContext } from './seo/collector';
 import { createQueryClient } from './lib/queryClient';
 import { settingsQuery, pageContentQuery, roomsQuery, roomQuery } from './lib/queries';
-import { preloadRoute } from './routes';
+import { preloadRoute, NOT_FOUND_PATH } from './routes';
 
 export { renderSeoHtml, siteJsonLd, buildSeo, safeJson } from './seo/meta';
 export { SITE_URL } from './utils/site';
@@ -26,6 +26,13 @@ export const PRERENDER_ROUTES = [
     { path: '/terms', file: 'terms.html', queries: () => [settingsQuery()] },
     { path: '/privacy-policy', file: 'privacy-policy.html', queries: () => [settingsQuery()] }
 ];
+
+/**
+ * The "page not found" page. public/.htaccess serves 404.html, with status 404,
+ * for every address that is not a page (no route matches NOT_FOUND_PATH, so the
+ * app renders NotFound, which is marked noindex).
+ */
+export const NOT_FOUND_ROUTE = { path: NOT_FOUND_PATH, file: '404.html', queries: () => [settingsQuery()] };
 
 /** Room page files live in their own folder so no `rooms/` folder clashes with rooms.html. */
 export const ROOM_PAGES_DIR = '_rooms';

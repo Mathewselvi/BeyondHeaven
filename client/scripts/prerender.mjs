@@ -6,8 +6,10 @@
 //    Each room gets its own page too: _rooms/<id>.html, which public/.htaccess
 //    serves at /rooms/<id>.
 // 2. Writes spa.html: the empty shell for pages rendered only in the browser
-//    (search, checkout, admin, unknown URLs).
-// 3. Writes sitemap.xml and robots.txt.
+//    (search, checkout, admin).
+// 3. Writes 404.html: the "page not found" page, marked noindex. public/.htaccess
+//    serves it, with status 404, for every address that is not a page.
+// 4. Writes sitemap.xml and robots.txt.
 //
 // If the API can't be reached the pages are still rendered (with built-in
 // defaults) and the build succeeds; if a page fails to render it is simply
@@ -23,7 +25,7 @@ const ssrDir = path.join(root, 'dist-ssr');
 
 const ssrEntry = (await fs.readdir(ssrDir)).find((f) => /^entry-server\.(m?js)$/.test(f));
 const server = await import(pathToFileURL(path.join(ssrDir, ssrEntry)).href);
-const { PRERENDER_ROUTES, roomRoute, renderPage, loadSiteData, renderSeoHtml, siteJsonLd, buildSeo, safeJson, SITE_URL, getImageUrl } = server;
+const { PRERENDER_ROUTES, NOT_FOUND_ROUTE, roomRoute, renderPage, loadSiteData, renderSeoHtml, siteJsonLd, buildSeo, safeJson, SITE_URL, getImageUrl } = server;
 
 const template = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
 const SEO_BLOCK = /<!--seo:start-->[\s\S]*?<!--seo:end-->/;
@@ -85,6 +87,17 @@ for (const route of PRERENDER_ROUTES) {
         }
         console.warn(`[prerender] ${route.path} could not be prerendered and will render in the browser: ${err.message}`);
     }
+}
+
+// 404.html must always exist: public/.htaccess names it as the error page. If
+// rendering fails, write a noindex shell and let the browser show the page.
+try {
+    await prerenderRoute(NOT_FOUND_ROUTE);
+    log(`${NOT_FOUND_ROUTE.path.padEnd(9)} -> ${NOT_FOUND_ROUTE.file}`);
+} catch (err) {
+    const seo = buildSeo({ title: 'Page not found', path: NOT_FOUND_ROUTE.path, noindex: true });
+    await fs.writeFile(path.join(dist, NOT_FOUND_ROUTE.file), fillTemplate({ seoHtml: renderSeoHtml(seo) }));
+    console.warn(`[prerender] ${NOT_FOUND_ROUTE.file} could not be prerendered; wrote an empty shell that renders in the browser: ${err.message}`);
 }
 
 // Each room's own page, so /rooms/<id> answers 200 with the room's title,
