@@ -6,8 +6,37 @@ on:
       - main
 
 jobs:
+  test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Vite 8 and Vitest 5 need Node 22.12+ (the old Node 18 could not build the site).
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+
+      - name: Server tests
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+      - name: Client lint & tests
+        working-directory: client
+        run: |
+          npm ci
+          npm run lint
+          npm test
+
   build-and-deploy-frontend:
     name: Build & Deploy Frontend
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -16,21 +45,22 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 18
-          cache: 'npm'
+          node-version: 22
+          cache: npm
           cache-dependency-path: client/package-lock.json
 
       - name: Install Frontend Dependencies
         working-directory: client
-        run: npm install
+        run: npm ci
 
+      # API and site addresses come from client/.env.production. The build also
+      # prerenders the public pages with live data from the API, plus sitemap.xml.
       - name: Build Frontend
         working-directory: client
         run: npm run build
-        env:
-          VITE_API_BASE_URL: https://thebeyondheaven.com/api
-          VITE_SERVER_URL: https://thebeyondheaven.com
 
+      # Uploads dist/ including .htaccess, sw.js and registerSW.js (needed to remove
+      # the old service worker from visitors' browsers).
       - name: Deploy Frontend via SFTP
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -55,17 +85,13 @@ jobs:
           key: ${{ secrets.SERVER_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           script: |
-            # Navigate to your backend directory
-            # Assuming backend is in a folder named 'api' or root
-            cd public_html/server || mkdir -p public_html/server && cd public_html/server
-            
-            # If git isn't setup in that folder, you might need to clone or rsync
-            # For simplicity, we assume the repo is already managed via git on the server
+            # Adjust this path to where the API's git checkout lives on the server.
+            cd public_html/server || exit 1
+
             git pull origin main
-            
-            # Install backend dependencies
-            npm install --production
-            
-            # Restart the Node.js application 
-            # (Hostinger uses a specific Node.js selector, but if pm2 is available:)
-            pm2 restart all || echo "PM2 not found, please ensure Node.js is running via Hostinger Panel"
+
+            # Install production dependencies (sharp is optional: if it cannot be
+            # installed, uploads still work without resizing).
+            npm install --omit=dev
+
+            pm2 restart all || echo "PM2 not found, please restart the Node.js app from the Hostinger panel"

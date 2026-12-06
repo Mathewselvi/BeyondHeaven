@@ -1,263 +1,180 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { MapPin, Phone, Mail, Send, Loader2, MessageCircle } from 'lucide-react';
-import api from '../utils/api';
+import { useMutation } from '@tanstack/react-query';
+import { MapPin, Phone, Mail, Send, Loader2, MessageCircle, ExternalLink } from 'lucide-react';
+import SEO from '../components/SEO';
+import ResponsiveImage from '../components/ResponsiveImage';
+import api, { getErrorMessage } from '../utils/api';
+import { useSettings } from '../lib/queries';
+import { MAPS_EMBED_URL, MAPS_LINK, telHref, whatsappHref } from '../utils/site';
+
+const EMPTY_FORM = { name: '', email: '', phone: '', subject: '', message: '' };
+const inputClass = 'w-full rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 outline-none transition-all focus:border-primary focus:ring-1 focus:ring-primary';
+
+const ContactItem = ({ icon: Icon, title, tone = 'primary', children }) => (
+    <div className="flex items-start space-x-4">
+        <div className={`rounded-full p-3 ${tone === 'green' ? 'bg-green-100 text-green-600' : 'bg-primary/10 text-primary'}`}>
+            <Icon size={24} aria-hidden="true" />
+        </div>
+        <div>
+            <h3 className="mb-1 text-lg font-medium text-secondary">{title}</h3>
+            {children}
+        </div>
+    </div>
+);
 
 const Contact = () => {
-    const [formData, setFormData] = useState({
-        name: '',
-        email: '',
-        phone: '',
-        subject: '',
-        message: ''
+    const { settings } = useSettings();
+    const { location, phone1, phone2, email1, email2, whatsapp } = settings;
+    const [form, setForm] = useState(EMPTY_FORM);
+
+    const send = useMutation({
+        mutationFn: (payload) => api.post('/messages', payload),
+        onSuccess: () => setForm(EMPTY_FORM)
     });
 
-    const [status, setStatus] = useState('idle'); // idle, loading, success, error
-    const [errorMessage, setErrorMessage] = useState('');
-
     const handleChange = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        if (send.isSuccess || send.isError) send.reset();
+        setForm({ ...form, [e.target.name]: e.target.value });
     };
 
-    const handleSubmit = async (e) => {
+    const handleSubmit = (e) => {
         e.preventDefault();
-        setStatus('loading');
-        setErrorMessage('');
-
-        try {
-            await api.post('/messages', formData);
-            setStatus('success');
-            setFormData({ name: '', email: '', phone: '', subject: '', message: '' });
-            setTimeout(() => setStatus('idle'), 5000);
-        } catch (error) {
-            console.error(error);
-            setStatus('error');
-            setErrorMessage(error.response?.data?.message || error.response?.data?.error || 'Failed to send message. Please try again.');
-        }
+        if (send.isPending) return;
+        send.mutate(Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()])));
     };
 
     return (
-        <div className="bg-slate-50 min-h-screen">
-            {/* Hero Section */}
-            <div className="relative h-[60vh] w-full overflow-hidden bg-secondary">
-                <div className="absolute inset-0 bg-secondary">
-                    <img
-                        src="/royal-villa.jpg"
-                        alt="Contact Us"
-                        className="absolute inset-0 w-full h-full object-cover object-center opacity-60"
-                    />
+        <div className="min-h-screen bg-slate-50">
+            <SEO
+                title="Contact & Directions"
+                description={`Contact Beyond Heaven, Munnar: call ${phone1}, WhatsApp us or send a message. Find us on Bison Valley Road, Ottamaram, Munnar, Kerala 685565.`}
+                path="/contact"
+                breadcrumbs={[{ name: 'Contact', path: '/contact' }]}
+            />
+
+            <section className="relative h-[60vh] min-h-[420px] w-full overflow-hidden bg-secondary">
+                <div className="absolute inset-0">
+                    <ResponsiveImage photo="royal-villa" alt="" sizes="100vw" priority blur className="h-full w-full object-cover object-center opacity-60" />
                     <div className="absolute inset-0 bg-black/40" />
                 </div>
-                <div className="relative h-full container-custom flex flex-col justify-center items-center text-center text-white pt-20">
-                    <h1 className="text-5xl md:text-7xl font-serif font-medium mb-4">Contact Us</h1>
-                    <p className="text-lg md:text-xl font-light text-gray-200 max-w-2xl">
-                        We are here to assist you. Reach out to us for any inquiries or to plan your perfect stay.
+                <div className="container-custom relative flex h-full flex-col items-center justify-center pt-20 text-center text-white">
+                    <h1 className="mb-4 animate-fade-up font-serif text-5xl font-medium md:text-7xl">Contact Us</h1>
+                    <p className="max-w-2xl animate-fade-up text-lg font-light text-gray-200 [animation-delay:200ms] md:text-xl">
+                        We are here to help. Reach out with any question or to plan your perfect stay.
                     </p>
                 </div>
-            </div>
+            </section>
 
             <div className="container-custom py-20">
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-16">
-                    {/* Contact Information */}
-                    <motion.div
-                        initial={{ opacity: 0, x: -30 }}
-                        whileInView={{ opacity: 1, x: 0 }}
-                        viewport={{ once: true }}
-                        transition={{ duration: 0.6 }}
-                    >
-                        <h2 className="text-3xl font-serif text-secondary mb-8">Get in Touch</h2>
+                <div className="grid grid-cols-1 gap-16 lg:grid-cols-2">
+                    <motion.div initial={{ opacity: 0, x: -30 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ duration: 0.6 }}>
+                        <h2 className="mb-8 font-serif text-3xl text-secondary">Get in Touch</h2>
 
-                        <div className="space-y-8 mb-12">
-                            <div className="flex items-start space-x-4">
-                                <div className="bg-primary/10 p-3 rounded-full text-primary">
-                                    <MapPin size={24} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-medium text-secondary mb-1">Our Location</h3>
-                                    <p className="text-gray-600 leading-relaxed">
-                                        Beyond Heaven Resort,<br />
-                                        123 Paradise Road,<br />
-                                        Munnar, Kerala 685612
+                        <address className="mb-12 space-y-8 not-italic">
+                            {location && (
+                                <ContactItem icon={MapPin} title="Our Location">
+                                    <p className="whitespace-pre-line leading-relaxed text-gray-600">{location}</p>
+                                    <a href={MAPS_LINK} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm text-primary hover:underline">
+                                        Get directions <ExternalLink size={12} aria-hidden="true" />
+                                    </a>
+                                </ContactItem>
+                            )}
+                            {(phone1 || phone2) && (
+                                <ContactItem icon={Phone} title="Phone">
+                                    {phone1 && <p className="text-gray-600"><a href={telHref(phone1)} className="transition-colors hover:text-primary">{phone1}</a></p>}
+                                    {phone2 && <p className="text-gray-600"><a href={telHref(phone2)} className="transition-colors hover:text-primary">{phone2}</a></p>}
+                                </ContactItem>
+                            )}
+                            {(email1 || email2) && (
+                                <ContactItem icon={Mail} title="Email">
+                                    {email1 && <p className="text-gray-600"><a href={`mailto:${email1}`} className="break-all transition-colors hover:text-primary">{email1}</a></p>}
+                                    {email2 && <p className="text-gray-600"><a href={`mailto:${email2}`} className="break-all transition-colors hover:text-primary">{email2}</a></p>}
+                                </ContactItem>
+                            )}
+                            {whatsapp && (
+                                <ContactItem icon={MessageCircle} title="WhatsApp" tone="green">
+                                    <p className="text-gray-600">
+                                        <a href={whatsappHref(whatsapp)} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-green-600">{whatsapp}</a>
                                     </p>
-                                </div>
-                            </div>
+                                </ContactItem>
+                            )}
+                        </address>
 
-                            <div className="flex items-start space-x-4">
-                                <div className="bg-primary/10 p-3 rounded-full text-primary">
-                                    <Phone size={24} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-medium text-secondary mb-1">Phone Number</h3>
-                                    <p className="text-gray-600">
-                                        <a href="tel:+919633035175" className="hover:text-primary transition-colors">+91 96330 35175</a>
-                                    </p>
-                                    <p className="text-gray-600">
-                                        <a href="tel:+911234567890" className="hover:text-primary transition-colors">+91 12345 67890</a>
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="flex items-start space-x-4">
-                                <div className="bg-primary/10 p-3 rounded-full text-primary">
-                                    <Mail size={24} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-medium text-secondary mb-1">Email Address</h3>
-                                    <p className="text-gray-600">
-                                        <a href="mailto:contact@beyondheaven.com" className="hover:text-primary transition-colors">contact@beyondheaven.com</a>
-                                    </p>
-                                    <p className="text-gray-600">
-                                        <a href="mailto:reservations@beyondheaven.com" className="hover:text-primary transition-colors">reservations@beyondheaven.com</a>
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="flex items-start space-x-4">
-                                <div className="bg-green-100 p-3 rounded-full text-green-600">
-                                    <MessageCircle size={24} />
-                                </div>
-                                <div>
-                                    <h3 className="text-lg font-medium text-secondary mb-1">WhatsApp</h3>
-                                    <p className="text-gray-600">
-                                        <a href="https://wa.me/919633035175" target="_blank" rel="noopener noreferrer" className="hover:text-green-600 transition-colors">+91 96330 35175</a>
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Google Map */}
-                        <div className="w-full h-80 bg-gray-200 rounded-lg overflow-hidden shadow-md">
+                        <div className="h-80 w-full overflow-hidden rounded-lg bg-gray-200 shadow-md">
                             <iframe
-                                src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d15764.09346580951!2d77.05952477145749!3d10.088920199066668!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3b0799794d099a6d%3A0x63250e5553b0e0a1!2sMunnar%2C%20Kerala!5e0!3m2!1sen!2sin!4v1652796451234!5m2!1sen!2sin"
+                                src={MAPS_EMBED_URL}
                                 width="100%"
                                 height="100%"
                                 style={{ border: 0 }}
-                                allowFullScreen=""
+                                allowFullScreen
                                 loading="lazy"
                                 referrerPolicy="no-referrer-when-downgrade"
-                                title="Beyond Heaven Location"
-                            ></iframe>
+                                title="Map showing Beyond Heaven, Munnar"
+                            />
                         </div>
                     </motion.div>
 
-                    {/* Contact Form */}
                     <motion.div
                         initial={{ opacity: 0, x: 30 }}
                         whileInView={{ opacity: 1, x: 0 }}
                         viewport={{ once: true }}
-                        transition={{ duration: 0.6, delay: 0.2 }}
-                        className="bg-white p-8 md:p-10 rounded-2xl shadow-xl hover:shadow-2xl transition-shadow duration-300 border border-gray-100"
+                        transition={{ duration: 0.6, delay: 0.15 }}
+                        className="rounded-2xl border border-gray-100 bg-white p-8 shadow-xl transition-shadow duration-300 hover:shadow-2xl md:p-10"
                     >
-                        <h2 className="text-2xl font-serif text-secondary mb-6">Send us a Message</h2>
+                        <h2 className="mb-6 font-serif text-2xl text-secondary">Send us a Message</h2>
 
                         <form onSubmit={handleSubmit} className="space-y-6">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                                 <div>
-                                    <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-2">Your Name</label>
-                                    <input
-                                        type="text"
-                                        id="name"
-                                        name="name"
-                                        value={formData.name}
-                                        onChange={handleChange}
-                                        required
-                                        className="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
-                                        placeholder="John Doe"
-                                    />
+                                    <label htmlFor="name" className="mb-2 block text-sm font-medium text-gray-700">Your Name</label>
+                                    <input type="text" id="name" name="name" value={form.name} onChange={handleChange} required minLength={2} maxLength={100} autoComplete="name" className={inputClass} placeholder="Your full name" />
                                 </div>
                                 <div>
-                                    <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-2">Phone Number</label>
-                                    <input
-                                        type="tel"
-                                        id="phone"
-                                        name="phone"
-                                        value={formData.phone}
-                                        onChange={handleChange}
-                                        className="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
-                                        placeholder="+91 9876543210"
-                                    />
+                                    <label htmlFor="phone" className="mb-2 block text-sm font-medium text-gray-700">Phone <span className="font-normal text-gray-400">(optional)</span></label>
+                                    <input type="tel" id="phone" name="phone" value={form.phone} onChange={handleChange} maxLength={30} autoComplete="tel" className={inputClass} placeholder="+91 98765 43210" />
                                 </div>
                             </div>
 
                             <div>
-                                <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
-                                <input
-                                    type="email"
-                                    id="email"
-                                    name="email"
-                                    value={formData.email}
-                                    onChange={handleChange}
-                                    required
-                                    className="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
-                                    placeholder="john@example.com"
-                                />
+                                <label htmlFor="email" className="mb-2 block text-sm font-medium text-gray-700">Email Address</label>
+                                <input type="email" id="email" name="email" value={form.email} onChange={handleChange} required maxLength={254} autoComplete="email" className={inputClass} placeholder="you@example.com" />
                             </div>
 
                             <div>
-                                <label htmlFor="subject" className="block text-sm font-medium text-gray-700 mb-2">Subject</label>
-                                <input
-                                    type="text"
-                                    id="subject"
-                                    name="subject"
-                                    value={formData.subject}
-                                    onChange={handleChange}
-                                    required
-                                    className="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all"
-                                    placeholder="Inquiry about..."
-                                />
+                                <label htmlFor="subject" className="mb-2 block text-sm font-medium text-gray-700">Subject</label>
+                                <input type="text" id="subject" name="subject" value={form.subject} onChange={handleChange} required minLength={2} maxLength={200} className={inputClass} placeholder="Inquiry about…" />
                             </div>
 
                             <div>
-                                <label htmlFor="message" className="block text-sm font-medium text-gray-700 mb-2">Message</label>
-                                <textarea
-                                    id="message"
-                                    name="message"
-                                    value={formData.message}
-                                    onChange={handleChange}
-                                    required
-                                    rows="5"
-                                    className="w-full px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all resize-none"
-                                    placeholder="How can we help you?"
-                                ></textarea>
+                                <label htmlFor="message" className="mb-2 block text-sm font-medium text-gray-700">Message</label>
+                                <textarea id="message" name="message" value={form.message} onChange={handleChange} required minLength={5} maxLength={5000} rows="5" className={`${inputClass} resize-none`} placeholder="How can we help you?" />
                             </div>
 
                             <button
                                 type="submit"
-                                disabled={status === 'loading'}
-                                className="w-full bg-primary text-white font-medium py-3 rounded-lg hover:bg-primary/90 transition-colors flex justify-center items-center shadow-lg shadow-primary/30"
+                                disabled={send.isPending}
+                                className="flex w-full items-center justify-center rounded-lg bg-primary py-3 font-medium text-white shadow-lg shadow-primary/30 transition-colors hover:bg-primary-dark disabled:opacity-60"
                             >
-                                {status === 'loading' ? (
-                                    <>
-                                        <Loader2 className="animate-spin mr-2" size={20} />
-                                        Sending...
-                                    </>
+                                {send.isPending ? (
+                                    <><Loader2 className="mr-2 animate-spin" size={20} aria-hidden="true" /> Sending…</>
                                 ) : (
-                                    <>
-                                        <Send className="mr-2" size={20} />
-                                        Send Message
-                                    </>
+                                    <><Send className="mr-2" size={20} aria-hidden="true" /> Send Message</>
                                 )}
                             </button>
 
-                            {status === 'success' && (
-                                <motion.div
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    className="p-4 bg-green-50 text-green-700 rounded-lg text-sm text-center font-medium border border-green-200"
-                                >
-                                    Message sent successfully! We will get back to you soon.
-                                </motion.div>
-                            )}
-
-                            {status === 'error' && (
-                                <motion.div
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    className="p-4 bg-red-50 text-red-700 rounded-lg text-sm text-center font-medium border border-red-200"
-                                >
-                                    {errorMessage}
-                                </motion.div>
-                            )}
+                            <div aria-live="polite">
+                                {send.isSuccess && (
+                                    <p className="animate-fade-in rounded-lg border border-green-200 bg-green-50 p-4 text-center text-sm font-medium text-green-700">
+                                        Message sent! We will get back to you soon.
+                                    </p>
+                                )}
+                                {send.isError && (
+                                    <p className="animate-fade-in rounded-lg border border-red-200 bg-red-50 p-4 text-center text-sm font-medium text-red-700" role="alert">
+                                        {getErrorMessage(send.error, 'Failed to send your message. Please try again.')}
+                                    </p>
+                                )}
+                            </div>
                         </form>
                     </motion.div>
                 </div>

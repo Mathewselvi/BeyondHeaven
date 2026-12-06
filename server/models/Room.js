@@ -51,7 +51,8 @@ const RoomSchema = new mongoose.Schema({
     },
     unavailableDates: [{
         from: Date,
-        to: Date
+        to: Date,
+        notes: String
     }],
     createdAt: {
         type: Date,

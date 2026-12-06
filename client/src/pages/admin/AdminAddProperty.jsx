@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useParams } from 'react-router-dom';
-import api from '../../utils/api';
-import { ArrowLeft, Save, X } from 'lucide-react';
+import api, { getErrorMessage } from '../../utils/api';
+import { X } from 'lucide-react';
 
 const AdminAddProperty = () => {
     const navigate = useNavigate();
@@ -30,15 +30,14 @@ const AdminAddProperty = () => {
                     setFormData({
                         name: data.name || '',
                         location: data.location || '',
-                        phone: data.phone || '',
-                        email: data.email || '',
+                        phone: data.contactInfo?.phone || '',
+                        email: data.contactInfo?.email || '',
                         description: data.description || '',
                         amenities: data.amenities ? data.amenities.join(', ') : '',
                         image: data.images?.[0] || ''
                     });
                 } catch (err) {
-                    console.error(err);
-                    setError('Failed to fetch property details');
+                    setError(getErrorMessage(err, 'Failed to fetch property details'));
                 }
             };
             fetchProperty();
@@ -54,10 +53,11 @@ const AdminAddProperty = () => {
         setLoading(true);
 
         try {
+            const { image, ...fields } = formData;
             const payload = {
-                ...formData,
-                amenities: formData.amenities.split(',').map(s => s.trim()).filter(Boolean),
-                images: formData.image ? [formData.image] : []
+                ...fields,
+                amenities: fields.amenities.split(',').map(s => s.trim()).filter(Boolean),
+                images: image ? [image.trim()] : []
             };
 
             if (isEditMode) {
@@ -67,8 +67,7 @@ const AdminAddProperty = () => {
             }
             navigate('/admin/properties');
         } catch (err) {
-            console.error(err);
-            setError(err.response?.data?.message || `Failed to ${isEditMode ? 'update' : 'create'} property`);
+            setError(getErrorMessage(err, `Failed to ${isEditMode ? 'update' : 'create'} property`));
         } finally {
             setLoading(false);
         }
@@ -114,7 +113,7 @@ const AdminAddProperty = () => {
 
                         <div>
                             <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Description</label>
-                            <textarea name="description" rows="3" value={formData.description} onChange={handleChange} className="input-field resize-none" placeholder="Brief description of the property..." />
+                            <textarea name="description" required maxLength={500} rows="3" value={formData.description} onChange={handleChange} className="input-field resize-none" placeholder="Brief description of the property..." />
                         </div>
 
                         <div>
@@ -124,10 +123,7 @@ const AdminAddProperty = () => {
 
                         <div>
                             <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Main Image URL</label>
-                            <div className="flex gap-2">
-                                <input name="image" placeholder="https://..." value={formData.image} onChange={handleChange} className="input-field" />
-                                <button type="button" className="px-4 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-600 text-sm font-medium hover:bg-gray-100 transition-colors">Browse</button>
-                            </div>
+                            <input name="image" type="url" placeholder="https://..." value={formData.image} onChange={handleChange} className="input-field" />
                         </div>
 
                         <div className="pt-6 flex justify-end gap-3 border-t border-gray-50 mt-6">

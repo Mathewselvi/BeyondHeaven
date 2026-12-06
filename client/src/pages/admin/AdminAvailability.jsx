@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import api from '../../utils/api';
-import { format, isWithinInterval, startOfDay, endOfDay, parseISO } from 'date-fns';
-import { Calendar as CalendarIcon, Search } from 'lucide-react';
+import api, { getErrorMessage } from '../../utils/api';
+import { todayIso, toIsoDay, formatDay, isIsoDay } from '../../utils/format';
 
 const AdminAvailability = () => {
-    const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+    const [selectedDate, setSelectedDate] = useState(todayIso());
+    const [error, setError] = useState('');
     const [rooms, setRooms] = useState([]);
     const [bookings, setBookings] = useState([]);
     const [properties, setProperties] = useState([]);
@@ -23,7 +23,7 @@ const AdminAvailability = () => {
                 setBookings(bookingsRes.data.data);
                 setProperties(propsRes.data.data);
             } catch (err) {
-                console.error(err);
+                setError(getErrorMessage(err, 'Could not load availability.'));
             } finally {
                 setLoading(false);
             }
@@ -31,17 +31,16 @@ const AdminAvailability = () => {
         fetchData();
     }, []);
 
-    // Computation logic
-    const dateObj = new Date(selectedDate);
+    // Dates are compared as calendar days (YYYY-MM-DD), so time zones can't shift them.
+    const target = isIsoDay(selectedDate) ? selectedDate : todayIso();
 
-    // 1. Filter Bookings for the selected date
+    // 1. A booking occupies the nights from check-in up to, but not including,
+    //    check-out: a guest leaving today does not occupy tonight.
     const todaysBookings = bookings.filter(b => {
         if (b.status === 'cancelled') return false;
-        const start = startOfDay(parseISO(b.dates.checkIn));
-        const end = endOfDay(parseISO(b.dates.checkOut));
-        const target = startOfDay(dateObj);
-        return isWithinInterval(target, { start, end });
+        return toIsoDay(b.dates.checkIn) <= target && target < toIsoDay(b.dates.checkOut);
     });
+    const departures = bookings.filter(b => b.status !== 'cancelled' && toIsoDay(b.dates.checkOut) === target);
 
     // 2. Group Rooms by Property and Calculate Stats
     const availabilityData = properties.map(property => {
@@ -49,16 +48,20 @@ const AdminAvailability = () => {
 
         const roomStats = propertyRooms.map(room => {
             // Count active bookings for this room type on this date
-            // Note: If booking tracks specific room number, we count that. 
-            // Here 'room' in booking is the Room Type ID.
             const bookedCount = todaysBookings.filter(b => b.room?._id === room._id).length;
+            
+            // Blocked ranges cover the nights from `from` to `to`, inclusive.
+            const isBlocked = room.unavailableDates?.some(block => toIsoDay(block.from) <= target && target <= toIsoDay(block.to));
+
             const total = room.quantity || 1;
-            const available = Math.max(0, total - bookedCount);
+            // If blocked, available is automatically zero.
+            const available = isBlocked ? 0 : Math.max(0, total - bookedCount);
 
             return {
                 ...room,
                 total,
                 booked: bookedCount,
+                blocked: Boolean(isBlocked),
                 available
             };
         });
@@ -70,6 +73,7 @@ const AdminAvailability = () => {
     });
 
     if (loading) return <div className="p-8">Loading Availability...</div>;
+    if (error) return <div className="p-8 text-red-600" role="alert">{error}</div>;
 
     return (
         <div className="min-h-screen">
@@ -77,14 +81,15 @@ const AdminAvailability = () => {
 
             {/* Date Picker Section */}
             <div className="card mb-8 flex items-center gap-4">
-                <span className="text-xs font-bold text-gray-700 uppercase tracking-wide">Check Availability For:</span>
+                <label htmlFor="availability-date" className="text-xs font-bold text-gray-700 uppercase tracking-wide">Check availability for the night of:</label>
                 <input
+                    id="availability-date"
                     type="date"
                     value={selectedDate}
                     onChange={(e) => setSelectedDate(e.target.value)}
                     className="input-field w-auto py-2"
                 />
-                <button className="btn-primary px-6 rounded-lg">Search</button>
+                <button type="button" onClick={() => setSelectedDate(todayIso())} className="text-sm font-medium text-gray-500 underline hover:text-black">Today</button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
@@ -113,7 +118,7 @@ const AdminAvailability = () => {
                                             <td className="px-6 py-4 font-medium text-gray-700">{stat.name}</td>
                                             <td className="px-6 py-4 text-center text-gray-400">{stat.total}</td>
                                             <td className="px-6 py-4 text-center text-red-600 font-bold">{stat.booked}</td>
-                                            <td className="px-6 py-4 text-center text-black font-bold text-lg">{stat.available}</td>
+                                            <td className="px-6 py-4 text-center text-black font-bold text-lg">{stat.available}{stat.blocked && <span className="ml-2 align-middle text-[10px] font-bold uppercase text-orange-600">Blocked</span>}</td>
                                         </tr>
                                     ))}
                                     {property.stats.length === 0 && (
@@ -127,7 +132,7 @@ const AdminAvailability = () => {
 
                 {/* Bookings List (Right Col) */}
                 <div>
-                    <h2 className="text-lg font-bold text-gray-900 mb-6">Bookings for {format(dateObj, 'MMM d, yyyy')}</h2>
+                    <h2 className="text-lg font-bold text-gray-900 mb-6">Staying on {formatDay(target)}</h2>
                     <div className="card p-0 overflow-hidden border border-gray-100 min-h-[200px]">
                         <table className="w-full text-left text-sm">
                             <thead className="bg-gray-50 text-xs text-gray-400 uppercase font-semibold border-b border-gray-100">
@@ -160,6 +165,11 @@ const AdminAvailability = () => {
                             </tbody>
                         </table>
                     </div>
+                    {departures.length > 0 && (
+                        <p className="mt-4 text-sm text-gray-500">
+                            Checking out this morning: {departures.map(b => `${b.guest.name} (${b.room?.name || 'room'})`).join(', ')}
+                        </p>
+                    )}
                 </div>
             </div>
         </div>

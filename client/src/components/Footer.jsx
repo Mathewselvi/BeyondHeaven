@@ -1,85 +1,108 @@
 import { Facebook, Instagram, MessageCircle, Mail, Phone, MapPin } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useSettings } from '../lib/queries';
+import { telHref, whatsappHref } from '../utils/site';
+
+const EXPLORE = [
+    { name: 'Home', path: '/' },
+    { name: 'Suites & Villas', path: '/rooms' },
+    { name: 'The Experience', path: '/about' },
+    { name: 'Gallery', path: '/gallery' },
+    { name: 'Contact Us', path: '/contact' }
+];
+
+const socialClass = 'flex h-10 w-10 items-center justify-center rounded-full border border-white/20 transition-all';
 
 const Footer = () => {
+    const { settings } = useSettings();
+    const { location, phone1, phone2, email1, email2, whatsapp, instagram, facebook } = settings;
+
     return (
-        <footer className="bg-secondary text-white pt-16 pb-8">
-            <div className="container-custom grid grid-cols-1 md:grid-cols-4 gap-8 mb-12">
-                <div className="md:col-span-1">
-                    <h3 className="text-2xl font-bold tracking-widest text-primary mb-4">
+        <footer className="bg-secondary pt-16 pb-8 text-white">
+            <div className="container-custom mb-12 grid grid-cols-1 gap-8 md:grid-cols-4">
+                <div>
+                    <p className="mb-4 font-serif text-2xl font-bold tracking-widest text-primary">
                         BEYOND<span className="text-white">HEAVEN</span>
-                    </h3>
-                    <p className="text-gray-400 text-sm leading-relaxed">
-                        Experience the ethereal luxury in the heart of nature.
-                        Your perfect escape awaits.
+                    </p>
+                    <p className="text-sm leading-relaxed text-gray-400">
+                        A boutique hillside retreat in Munnar, Kerala. Your perfect escape awaits.
                     </p>
                 </div>
 
-                <div>
-                    <h4 className="font-bold text-lg mb-4 text-primary">Explore</h4>
-                    <ul className="space-y-2 text-gray-400 text-sm">
-                        <li><Link to="/" className="hover:text-white transition-colors">Home</Link></li>
-                        <li><Link to="/rooms" className="hover:text-white transition-colors">Suites & Villas</Link></li>
-                        <li><Link to="/contact" className="hover:text-white transition-colors">Contact Us</Link></li>
-                        <li><Link to="/gallery" className="hover:text-white transition-colors">Gallery</Link></li>
+                <nav aria-label="Footer">
+                    <h2 className="mb-4 font-serif text-lg font-bold text-primary">Explore</h2>
+                    <ul className="space-y-2 text-sm text-gray-400">
+                        {EXPLORE.map((link) => (
+                            <li key={link.path}>
+                                <Link to={link.path} className="transition-colors hover:text-white">{link.name}</Link>
+                            </li>
+                        ))}
                     </ul>
+                </nav>
+
+                <div>
+                    <h2 className="mb-4 font-serif text-lg font-bold text-primary">Contact</h2>
+                    <address className="space-y-3 text-sm not-italic text-gray-400">
+                        {location && (
+                            <p className="flex items-start gap-2">
+                                <MapPin size={16} className="mt-1 shrink-0 text-primary" aria-hidden="true" />
+                                <span className="whitespace-pre-line">{location}</span>
+                            </p>
+                        )}
+                        {phone1 && (
+                            <p className="flex items-center gap-2">
+                                <Phone size={16} className="shrink-0 text-primary" aria-hidden="true" />
+                                <a href={telHref(phone1)} className="transition-colors hover:text-white">{phone1}</a>
+                            </p>
+                        )}
+                        {phone2 && (
+                            <p className="ml-6">
+                                <a href={telHref(phone2)} className="transition-colors hover:text-white">{phone2}</a>
+                            </p>
+                        )}
+                        {email1 && (
+                            <p className="flex items-center gap-2">
+                                <Mail size={16} className="shrink-0 text-primary" aria-hidden="true" />
+                                <a href={`mailto:${email1}`} className="break-all transition-colors hover:text-white">{email1}</a>
+                            </p>
+                        )}
+                        {email2 && (
+                            <p className="ml-6">
+                                <a href={`mailto:${email2}`} className="break-all transition-colors hover:text-white">{email2}</a>
+                            </p>
+                        )}
+                    </address>
                 </div>
 
                 <div>
-                    <h4 className="font-bold text-lg mb-4 text-primary">Contact</h4>
-                    <ul className="space-y-3 text-gray-400 text-sm">
-                        <li className="flex items-center gap-2">
-                            <MapPin size={16} className="text-primary" />
-                            <span>Beyond Heaven Resort, 123 Paradise Road, Munnar, Kerala 685612</span>
-                        </li>
-                        <li className="flex items-center gap-2">
-                            <Phone size={16} className="text-primary" />
-                            <a href="tel:+919633035175" className="hover:text-white transition-colors">+91 96330 35175</a>
-                        </li>
-                        <li className="flex items-center gap-3 ml-6">
-                            <a href="tel:+911234567890" className="hover:text-white transition-colors">+91 12345 67890</a>
-                        </li>
-                        <li className="flex items-center gap-2">
-                            <Mail size={16} className="text-primary" />
-                            <a href="mailto:contact@beyondheaven.com" className="hover:text-white transition-colors">contact@beyondheaven.com</a>
-                        </li>
-                        <li className="flex items-center gap-3 ml-6">
-                            <a href="mailto:reservations@beyondheaven.com" className="hover:text-white transition-colors">reservations@beyondheaven.com</a>
-                        </li>
-                    </ul>
-                </div>
-
-                <div>
-                    <h4 className="font-bold text-lg mb-4 text-primary">Follow Us</h4>
+                    <h2 className="mb-4 font-serif text-lg font-bold text-primary">Follow Us</h2>
                     <div className="flex space-x-4">
-                        <a
-                            href="https://www.instagram.com/__beyond.heaven__?utm_source=ig_web_button_share_sheet&igsh=ZDNlZDc0MzIxNw=="
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-10 h-10 rounded-full border border-white/20 flex items-center justify-center hover:bg-primary hover:border-primary transition-all"
-                        >
-                            <Instagram size={18} />
-                        </a>
-                        <a
-                            href="https://wa.me/919633035175"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-10 h-10 rounded-full border border-white/20 flex items-center justify-center hover:bg-green-600 hover:border-green-600 transition-all"
-                        >
-                            <MessageCircle size={18} />
-                        </a>
-                        <a href="#" className="w-10 h-10 rounded-full border border-white/20 flex items-center justify-center hover:bg-primary hover:border-primary transition-all">
-                            <Facebook size={18} />
-                        </a>
+                        {instagram && (
+                            <a href={instagram} target="_blank" rel="noopener noreferrer" aria-label="Beyond Heaven on Instagram" className={`${socialClass} hover:border-primary hover:bg-primary`}>
+                                <Instagram size={18} aria-hidden="true" />
+                            </a>
+                        )}
+                        {whatsapp && (
+                            <a href={whatsappHref(whatsapp)} target="_blank" rel="noopener noreferrer" aria-label="Chat with us on WhatsApp" className={`${socialClass} hover:border-green-600 hover:bg-green-600`}>
+                                <MessageCircle size={18} aria-hidden="true" />
+                            </a>
+                        )}
+                        {facebook && (
+                            <a href={facebook} target="_blank" rel="noopener noreferrer" aria-label="Beyond Heaven on Facebook" className={`${socialClass} hover:border-primary hover:bg-primary`}>
+                                <Facebook size={18} aria-hidden="true" />
+                            </a>
+                        )}
                     </div>
                 </div>
             </div>
 
-            <div className="container-custom border-t border-white/10 pt-8 flex flex-col md:flex-row justify-between items-center text-xs text-gray-500">
-                <p>&copy; 2026 BeyondHeaven Resorts. All rights reserved.</p>
-                <div className="flex space-x-6 mt-4 md:mt-0">
-                    <Link to="/terms" className="hover:text-white">Privacy Policy</Link>
-                    <Link to="/terms" className="hover:text-white">Terms of Service</Link>
+            <div className="container-custom flex flex-col items-center justify-between border-t border-white/10 pt-8 text-xs text-gray-500 md:flex-row">
+                <p>
+                    &copy; <span suppressHydrationWarning>{new Date().getFullYear()}</span> Beyond Heaven Resort, Munnar. All rights reserved.
+                </p>
+                <div className="mt-4 flex gap-6 md:mt-0">
+                    <Link to="/terms" className="hover:text-white">Terms &amp; Cancellation Policy</Link>
+                    <Link to="/privacy-policy" className="hover:text-white">Privacy Policy</Link>
                 </div>
             </div>
         </footer>

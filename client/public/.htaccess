@@ -1,0 +1,72 @@
+# Beyond Heaven website (Hostinger / LiteSpeed / Apache)
+# Deployed automatically with the build. Replaces any older .htaccess in public_html.
+
+Options -MultiViews -Indexes
+DirectoryIndex index.html
+ErrorDocument 404 /spa.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # One address per page: /about/ -> /about
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^(.+)/$ /$1 [R=301,L]
+
+  # Room pages: /rooms/<id> -> _rooms/<id>.html, written by the build for every
+  # room. This must come before the next rule: for /rooms/<id> the server
+  # reports the file as "rooms" (rooms.html exists), so that rule would look for
+  # rooms/<id>.html and answer 404. A room added since the last build has no file
+  # yet and also answers 404 (spa.html still shows it) until the site is rebuilt.
+  RewriteRule ^rooms/([a-fA-F0-9]{24})$ /_rooms/$1.html [L]
+
+  # Prerendered pages: /about -> about.html (the address bar keeps /about)
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^([^.]+)$ $1.html [L]
+
+  # Real files and folders are served as they are. A missing file with an
+  # extension (an old .js chunk, an image) must be a real 404, never the app.
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d [OR]
+  RewriteCond %{REQUEST_URI} \.[A-Za-z0-9]{1,10}$
+  RewriteRule ^ - [L]
+
+  # Everything else (search, checkout, admin, unknown pages) is rendered in the
+  # browser.
+  RewriteRule ^ spa.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Pages and the service-worker clean-up scripts must be re-checked on every
+  # visit, so updates show immediately without a hard refresh.
+  <FilesMatch "\.(html|webmanifest|xml|txt)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <FilesMatch "^(sw|registerSW)\.js$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+  # Optimised images have a content hash in their name and never change.
+  <FilesMatch "-[0-9]+\.[0-9a-f]{8}\.webp$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\.(ico|png|jpg|jpeg|svg)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+  Header always set Strict-Transport-Security "max-age=31536000"
+  # If the API moves to another address, update connect-src / img-src / media-src.
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https://server.thebeyondheaven.com; connect-src 'self' https://server.thebeyondheaven.com; frame-src https://www.google.com https://maps.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/plain text/xml application/javascript application/json application/xml image/svg+xml application/manifest+json
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType image/webp .webp
+</IfModule>

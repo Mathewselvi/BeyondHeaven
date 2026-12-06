@@ -4,7 +4,7 @@
 
 @layer base {
   body {
-    @apply bg-gray-50 text-gray-900;
+    @apply bg-slate-50 font-sans text-secondary antialiased;
   }
 
   h1,
@@ -18,53 +18,91 @@
 }
 
 @layer components {
+  /* Merged from two earlier definitions; the later one's look is kept. */
   .btn-primary {
-    @apply bg-black text-white px-4 py-2 rounded-lg hover:bg-gray-800 transition-colors font-medium flex items-center justify-center gap-2;
-  }
-
-  .card {
-    @apply bg-white rounded-xl shadow-sm border border-gray-100 p-6;
-  }
-
-  .input-field {
-    @apply w-full border border-gray-200 px-4 py-2.5 rounded-lg focus:outline-none focus:border-black focus:ring-1 focus:ring-black bg-gray-50 focus:bg-white transition-all;
-  }
-
-  .table-header {
-    @apply px-6 py-4 text-xs font-semibold text-gray-400 uppercase tracking-wider bg-gray-50 border-b border-gray-100;
-  }
-
-  .table-cell {
-    @apply px-6 py-4 text-sm text-gray-700 border-b border-gray-50;
-  }
-}
-
-@layer base {
-  body {
-    @apply bg-slate-50 text-secondary font-sans antialiased;
-  }
-}
-
-@layer components {
-
-  /* Glassmorphism Utility */
-  .glass {
-    @apply bg-white/10 backdrop-blur-md border border-white/20 shadow-xl;
-  }
-
-  .glass-dark {
-    @apply bg-black/30 backdrop-blur-md border border-white/10 shadow-xl;
-  }
-
-  .btn-primary {
-    @apply px-6 py-3 bg-primary text-white font-medium hover:bg-primary-dark transition-all duration-300 rounded-sm uppercase tracking-wider shadow-lg hover:shadow-primary/30;
+    @apply flex items-center justify-center gap-2 rounded-sm bg-primary px-6 py-3 font-medium uppercase tracking-wider text-white shadow-lg transition-all duration-300 hover:bg-primary-dark hover:shadow-primary/30;
   }
 
   .btn-outline {
-    @apply px-6 py-3 border border-white text-white font-medium hover:bg-white hover:text-secondary transition-all duration-300 rounded-sm uppercase tracking-wider;
+    @apply rounded-sm border border-white px-6 py-3 font-medium uppercase tracking-wider text-white transition-all duration-300 hover:bg-white hover:text-secondary;
   }
 
   .container-custom {
-    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+    @apply mx-auto max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+
+  .card {
+    @apply rounded-xl border border-gray-100 bg-white p-6 shadow-sm;
+  }
+
+  .input-field {
+    @apply w-full rounded-lg border border-gray-200 bg-gray-50 px-4 py-2.5 transition-all focus:border-black focus:bg-white focus:outline-none focus:ring-1 focus:ring-black;
+  }
+
+  .table-header {
+    @apply border-b border-gray-100 bg-gray-50 px-6 py-4 text-xs font-semibold uppercase tracking-wider text-gray-400;
+  }
+
+  .table-cell {
+    @apply border-b border-gray-50 px-6 py-4 text-sm text-gray-700;
+  }
+
+  .glass {
+    @apply border border-white/20 bg-white/10 shadow-xl backdrop-blur-md;
+  }
+
+  .glass-dark {
+    @apply border border-white/10 bg-black/30 shadow-xl backdrop-blur-md;
+  }
+
+  /* Visible only when focused with the keyboard. */
+  .skip-link {
+    @apply fixed left-4 top-4 z-[100] -translate-y-24 rounded bg-white px-4 py-2 text-sm font-medium text-secondary shadow-lg transition-transform focus:translate-y-0;
+  }
+
+  /* Full-screen hero that respects mobile browser toolbars. */
+  .h-hero {
+    height: 100vh;
+    height: 100svh;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Lenis smooth scrolling (from lenis/dist/lenis.css) */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis:not(.lenis-autoToggle).lenis-stopped {
+  overflow: clip;
+}
+
+.lenis [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+
+.lenis.lenis-smooth iframe {
+  pointer-events: none;
+}
+
+/* Respect the "reduce motion" accessibility setting everywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

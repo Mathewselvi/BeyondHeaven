@@ -1,38 +1,32 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
-import api from '../../utils/api';
-import { DollarSign, Calendar, Users, Plus } from 'lucide-react';
-import { format } from 'date-fns';
+import api, { getErrorMessage } from '../../utils/api';
+import { Calendar, Plus } from 'lucide-react';
+import { formatDay, todayIso, toIsoDay } from '../../utils/format';
 
 const AdminDashboard = () => {
-    const navigate = useNavigate();
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
 
     useEffect(() => {
-        const fetchBookings = async () => {
-            try {
-                const res = await api.get('/bookings');
-                setBookings(res.data.data || []);
-            } catch (err) {
-                console.error('Error fetching bookings:', err);
-                if (err.response && (err.response.status === 401 || err.response.status === 403)) {
-                    navigate('/admin/login');
-                }
-            } finally {
-                setLoading(false);
-            }
-        };
-        fetchBookings();
-    }, [navigate]);
+        let active = true;
+        api.get('/bookings')
+            .then((res) => active && setBookings(res.data.data || []))
+            .catch((err) => active && setError(getErrorMessage(err, 'Could not load bookings.')))
+            .finally(() => active && setLoading(false));
+        return () => { active = false; };
+    }, []);
 
     // Calculate Stats
     const pendingRequests = bookings.filter(b => b.status === 'pending').length;
     const confirmedBookings = bookings.filter(b => b.status === 'confirmed').length;
-    const today = new Date().toISOString().split('T')[0];
-    const arrivalsToday = bookings.filter(b => b.dates?.checkIn?.startsWith(today) && b.status === 'confirmed').length;
+    // Booking dates are stored as UTC midnight; compare calendar days in local time.
+    const today = todayIso();
+    const arrivalsToday = bookings.filter(b => toIsoDay(b.dates?.checkIn) === today && b.status === 'confirmed').length;
 
     if (loading) return <div className="text-center p-10">Loading Dashboard...</div>;
+    if (error) return <div className="p-10 text-center text-red-600" role="alert">{error}</div>;
 
     return (
         <div>
@@ -48,7 +42,7 @@ const AdminDashboard = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
 
                 {/* Pending */}
-                <div className="card hover:shadow-md transition-shadow cursor-pointer group">
+                <Link to="/admin/bookings" className="card hover:shadow-md transition-shadow cursor-pointer group">
                     <div className="flex justify-between items-start mb-4">
                         <div className="p-3 bg-gray-50 rounded-full group-hover:bg-black group-hover:text-white transition-colors">
                             <Calendar size={20} />
@@ -57,7 +51,7 @@ const AdminDashboard = () => {
                     </div>
                     <p className="text-gray-500 text-xs font-medium uppercase tracking-wider">Pending Requests</p>
                     <p className="text-3xl font-bold text-gray-900 mt-1">{pendingRequests}</p>
-                </div>
+                </Link>
 
                 {/* Confirmed */}
                 <div className="card hover:shadow-md transition-shadow">
@@ -95,7 +89,7 @@ const AdminDashboard = () => {
             <div className="card overflow-hidden p-0">
                 <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-white">
                     <h2 className="text-lg font-bold text-gray-900">Recent Requests</h2>
-                    <a href="/admin/bookings" className="text-sm text-gray-500 hover:text-black font-medium transition-colors">View All</a>
+                    <Link to="/admin/bookings" className="text-sm text-gray-500 hover:text-black font-medium transition-colors">View All</Link>
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
@@ -108,7 +102,7 @@ const AdminDashboard = () => {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 text-sm">
-                            {bookings.slice(0, 5).map((booking, index) => (
+                            {bookings.slice(0, 5).map((booking) => (
                                 <tr key={booking._id} className="hover:bg-gray-50 transition-colors bg-white">
                                     <td className="px-6 py-4">
                                         <div className="font-bold text-gray-900">{booking.guest?.name || 'Unknown'}</div>
@@ -117,7 +111,7 @@ const AdminDashboard = () => {
                                     <td className="px-6 py-4">
                                         <div className="text-gray-900 font-medium">{booking.room?.name}</div>
                                         <div className="text-xs text-gray-500 mt-0.5">
-                                            {format(new Date(booking.dates.checkIn), 'MMM d')} - {format(new Date(booking.dates.checkOut), 'MMM d')}
+                                            {formatDay(booking.dates.checkIn, { day: 'numeric', month: 'short' })} - {formatDay(booking.dates.checkOut, { day: 'numeric', month: 'short' })}
                                         </div>
                                     </td>
                                     <td className="px-6 py-4">
@@ -129,7 +123,7 @@ const AdminDashboard = () => {
                                         </span>
                                     </td>
                                     <td className="px-6 py-4 text-right">
-                                        <a href="/admin/bookings" className="text-black font-semibold text-xs border-b border-black pb-0.5 hover:opacity-70 transition-opacity">Review</a>
+                                        <Link to="/admin/bookings" className="text-black font-semibold text-xs border-b border-black pb-0.5 hover:opacity-70 transition-opacity">Review</Link>
                                     </td>
                                 </tr>
                             ))}

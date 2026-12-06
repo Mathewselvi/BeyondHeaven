@@ -1,270 +1,258 @@
 const Booking = require('../models/Booking');
 const Room = require('../models/Room');
-const mongoose = require('mongoose');
-const sendEmail = require('../utils/sendEmail');
 const asyncHandler = require('../middleware/asyncHandler');
+const { isAdmin } = require('../middleware/auth');
+const { queueEmail } = require('../utils/sendEmail');
+const { quoteStay } = require('../utils/pricing');
+const { nightsBetween, addDays, todayUtc, isBlocked } = require('../utils/dates');
+const { escapeRegex, isValidObjectId, HttpError } = require('../utils/helpers');
 
-// Helper to calculate total price
-const calculateTotalPrice = (checkIn, checkOut, pricePerNight) => {
-    const start = new Date(checkIn);
-    const end = new Date(checkOut);
-    const nights = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-    return nights * pricePerNight;
-};
+const MAX_NIGHTS = 30;
+const MAX_DAYS_AHEAD = 730;
+const ACTIVE_STATUSES = ['pending', 'confirmed'];
 
-// @desc    Check room availability
-// @route   POST /api/bookings/check-availability
-// @access  Public
-// @desc    Check room availability
-// @route   POST /api/bookings/check-availability
-// @access  Public
-exports.checkAvailability = asyncHandler(async (req, res, next) => {
-    const { roomId, checkIn, checkOut } = req.body;
+const formatDay = (date) => new Date(date).toLocaleDateString('en-IN', {
+    timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'
+});
+const formatInr = (amount) => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
+const adminInbox = () => process.env.ADMIN_EMAIL || process.env.SMTP_EMAIL;
 
-    const start = new Date(checkIn);
-    const end = new Date(checkOut);
-
-    if (start >= end) {
-        return res.status(400).json({ success: false, message: 'Check-out date must be after check-in date' });
-    }
-
-    // Check for overlapping bookings for this room
-    const existingBooking = await Booking.findOne({
+function countOverlapping(roomId, checkIn, checkOut, excludeId) {
+    const query = {
         room: roomId,
-        status: { $in: ['pending', 'confirmed'] }, // Ignore cancelled
-        $or: [
-            { 'dates.checkIn': { $lt: end }, 'dates.checkOut': { $gt: start } }
-        ]
-    });
+        status: { $in: ACTIVE_STATUSES },
+        'dates.checkIn': { $lt: checkOut },
+        'dates.checkOut': { $gt: checkIn }
+    };
+    if (excludeId) query._id = { $ne: excludeId };
+    return Booking.countDocuments(query);
+}
 
-    if (existingBooking) {
-        return res.status(200).json({ success: true, available: false, message: 'Room is booked for these dates' });
+function assertStayDates(checkIn, checkOut, { forGuest }) {
+    const nights = nightsBetween(checkIn, checkOut);
+    if (nights < 1) throw new HttpError(400, 'Check-out date must be after the check-in date.');
+    if (!forGuest) return nights;
+
+    // One day of slack so guests in time zones behind UTC can still book "today".
+    if (checkIn < addDays(todayUtc(), -1)) throw new HttpError(400, 'Check-in date cannot be in the past.');
+    if (checkIn > addDays(todayUtc(), MAX_DAYS_AHEAD)) throw new HttpError(400, 'Bookings can be made up to two years in advance.');
+    if (nights > MAX_NIGHTS) throw new HttpError(400, `Online bookings are limited to ${MAX_NIGHTS} nights. Please contact us for longer stays.`);
+    return nights;
+}
+
+// @desc    Check if a room is free for a stay and return the price
+// @route   POST /api/bookings/check-availability
+// @access  Public
+exports.checkAvailability = asyncHandler(async (req, res) => {
+    const { roomId, checkIn, checkOut, mealPlan, extraBeds } = req.body;
+    assertStayDates(checkIn, checkOut, { forGuest: true });
+
+    const room = await Room.findById(roomId).lean();
+    if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
+
+    if (isBlocked(room, checkIn, checkOut)) {
+        return res.json({ success: true, available: false, message: 'This room is not available for these dates.' });
     }
 
-    res.status(200).json({ success: true, available: true, message: 'Room is available' });
+    const overlapping = await countOverlapping(room._id, checkIn, checkOut);
+    if (overlapping >= (room.quantity || 1)) {
+        return res.json({ success: true, available: false, message: 'This room is fully booked for these dates.' });
+    }
+
+    const quote = quoteStay({ room, checkIn, checkOut, mealPlan, extraBeds });
+    return res.json({ success: true, available: true, message: 'Room is available', quote });
 });
 
-// @desc    Create new booking
+// @desc    Create a booking. Guests create "pending" requests that an admin approves;
+//          admins can record walk-in / phone bookings with their own price.
 // @route   POST /api/bookings
-// @access  Public (Guest Checkout)
-// @desc    Create new booking
-// @route   POST /api/bookings
-// @access  Public (Guest Checkout)
-exports.createBooking = asyncHandler(async (req, res, next) => {
-    const { roomId, checkIn, checkOut, guests, guest, totalAmount, source, advanceAmount, mealPlan } = req.body;
+// @access  Public (admins get extra options)
+exports.createBooking = asyncHandler(async (req, res) => {
+    const admin = isAdmin(req);
+    const { roomId, checkIn, checkOut, guests, guest, mealPlan } = req.body;
+    const nights = assertStayDates(checkIn, checkOut, { forGuest: !admin });
 
-    // NOTE: Basic validation removed as it is handled by Joi middleware in the route
+    const room = await Room.findById(roomId).lean();
+    if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
 
-    const room = await Room.findById(roomId);
-    if (!room) {
-        return res.status(404).json({ success: false, message: 'Room not found' });
+    const guestCount = guests.adults + (guests.children || 0);
+    const capacity = (room.maxGuests || 1) + (guests.extraBeds || 0);
+    if (guestCount > capacity) {
+        return res.status(400).json({
+            success: false,
+            message: `${room.name} sleeps up to ${room.maxGuests} guests${room.priceExtraBed ? ' (plus one per extra bed)' : ''}.`
+        });
     }
 
-    // Validate Capacity
-    const guestCount = typeof guests === 'object' ? (guests.adults + (guests.children || 0)) : guests;
-
-    if (guestCount > room.maxGuests) {
-        return res.status(400).json({ success: false, message: `Max guests allowed is ${room.maxGuests}` });
+    if (isBlocked(room, checkIn, checkOut)) {
+        return res.status(409).json({ success: false, message: 'This room is not available for these dates.' });
+    }
+    const overlapping = await countOverlapping(room._id, checkIn, checkOut);
+    if (overlapping >= (room.quantity || 1)) {
+        return res.status(409).json({ success: false, message: 'Sorry, this room was just booked for these dates. Please choose other dates.' });
     }
 
-    const start = new Date(checkIn);
-    const end = new Date(checkOut);
-
-    // Re-check availability
-    const existingBooking = await Booking.findOne({
-        room: roomId,
-        status: { $in: ['pending', 'confirmed'] },
-        $or: [
-            { 'dates.checkIn': { $lt: end }, 'dates.checkOut': { $gt: start } }
-        ]
-    });
-
-    if (existingBooking) {
-        return res.status(400).json({ success: false, message: 'Room is already booked for these dates' });
-    }
-
-    // Helper to select price based on meal plan
-    let pricePerNight = room.price; // Default CP
-    if (mealPlan === 'EP') pricePerNight = room.priceEP;
-    if (mealPlan === 'MAP') pricePerNight = room.priceMAP;
-
-    // Fallback if specific price not set (though required in model)
-    if (!pricePerNight) pricePerNight = room.price;
-
-    let calculatedPrice = calculateTotalPrice(start, end, pricePerNight);
-
-    // Add Extra Bed cost
-    if (guests && guests.extraBeds > 0) {
-        const extraBedPrice = Number(room.priceExtraBed) || 0;
-        const nights = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-        calculatedPrice += (extraBedPrice * Number(guests.extraBeds) * nights);
-    }
+    const quote = quoteStay({ room, checkIn, checkOut, mealPlan, extraBeds: guests.extraBeds });
+    // Price, source and status are only trusted from a logged-in admin.
+    const source = admin ? (req.body.source || 'walk-in') : 'site';
+    const totalPrice = admin && req.body.totalAmount !== undefined ? req.body.totalAmount : quote.total;
 
     const booking = await Booking.create({
         guest,
-        room: roomId,
-        dates: { checkIn: start, checkOut: end },
-        guests: typeof guests === 'object' ? guests : { adults: guests, children: 0, extraBeds: 0 },
-        mealPlan: mealPlan || 'CP',
-        totalPrice: totalAmount || calculatedPrice,
-        advanceAmount: advanceAmount || 0,
-        source: source || 'site',
-        status: source && source !== 'site' ? 'confirmed' : 'pending' // Manual bookings are often auto-confirmed
+        room: room._id,
+        dates: { checkIn, checkOut },
+        guests,
+        mealPlan,
+        totalPrice,
+        advanceAmount: admin ? (req.body.advanceAmount || 0) : 0,
+        source,
+        status: admin && source !== 'site' ? 'confirmed' : 'pending'
     });
 
-    // Send Email to Guest
-    if (guest.email) {
-        try {
-            if (!source || source === 'site') {
-                // Site Booking - Request Pending
-                await sendEmail({
-                    email: guest.email,
-                    subject: 'BeyondHeaven - Booking Request Received',
-                    message: `Dear ${guest.name},\n\nWe have received your booking request for ${room.name} (${checkIn} to ${checkOut}).\n\nStatus: PENDING APPROVAL.\n\nOur team will review your request. You will receive a separate confirmation email once your booking is approved.\n\nTotal Estimate: ₹${calculatedPrice}\n\nWarm Regards,\nBeyondHeaven Team`
-                });
-            } else {
-                // Manual Booking - Confirmed
-                await sendEmail({
-                    email: guest.email,
-                    subject: 'BeyondHeaven - Booking Confirmed! 🌴',
-                    message: `Dear ${guest.name},\n\nYour booking at ${room.name} has been CONFIRMED.\n\nDates: ${checkIn} to ${checkOut}\nTotal Price: ₹${totalAmount || calculatedPrice}\n\nWe look forward to welcoming you to paradise.\n\nWarm Regards,\nBeyondHeaven Team`
-                });
-            }
-        } catch (emailError) {
-            console.error('Guest Booking Email failed:', emailError);
-        }
-    }
+    const stay = `${formatDay(checkIn)} to ${formatDay(checkOut)} (${nights} night${nights > 1 ? 's' : ''})`;
 
-    // Send Notification to Admin (Only for site bookings)
-    if (!source || source === 'site') {
-        try {
-            const nights = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-            const extraBedsCount = (guests && guests.extraBeds) ? guests.extraBeds : 0;
-            const extraBedDetails = extraBedsCount > 0 ? `\nExtra Beds: ${extraBedsCount} (Rate: ₹${room.priceExtraBed}/night)` : '';
+    if (source === 'site') {
+        queueEmail({
+            email: guest.email,
+            subject: 'Beyond Heaven - Booking Request Received',
+            message: `Dear ${guest.name},\n\nWe have received your booking request for ${room.name}, ${stay}.\n\nStatus: PENDING APPROVAL\n\nOur team will review your request and you will receive a separate confirmation email once your booking is approved.\n\nEstimated total: ${formatInr(totalPrice)}\n\nWarm regards,\nBeyond Heaven Team`
+        }, 'guest booking receipt');
 
-            await sendEmail({
-                email: process.env.SMTP_EMAIL, // Admin email from .env
-                subject: `New Booking Request - ${guest.name}`,
-                message: `ADMIN ALERT: New Booking Request\n\nGuest Details:\nName: ${guest.name}\nEmail: ${guest.email}\nPhone: ${guest.phone}\n\nStay Details:\nRoom: ${room.name}\nDates: ${checkIn} to ${checkOut} (${nights} Night${nights > 1 ? 's' : ''})\nGuests: ${guestCount} (Adults: ${guests.adults || 1}, Children: ${guests.children || 0})\n\nPreferences:\nMeal Plan: ${mealPlan || 'CP'}${extraBedDetails}\n\nFinancials:\nTotal Price: ₹${calculatedPrice}\n\nPlease login to the dashboard to approve or reject this request.`
-            });
-        } catch (emailError) {
-            console.error('Admin Alert Email failed:', emailError);
-        }
+        const extraBedLine = guests.extraBeds > 0 ? `\nExtra beds: ${guests.extraBeds} (${formatInr(room.priceExtraBed)}/night each)` : '';
+        queueEmail({
+            email: adminInbox(),
+            subject: `New Booking Request - ${guest.name}`,
+            message: `New booking request\n\nGuest\nName: ${guest.name}\nEmail: ${guest.email}\nPhone: ${guest.phone}\n\nStay\nRoom: ${room.name}\nDates: ${stay}\nGuests: ${guestCount} (Adults: ${guests.adults}, Children: ${guests.children || 0})\nMeal plan: ${mealPlan}${extraBedLine}\n\nTotal: ${formatInr(totalPrice)}\n\nLog in to the dashboard to approve or reject this request.`
+        }, 'admin booking alert');
+    } else {
+        queueEmail({
+            email: guest.email,
+            subject: 'Beyond Heaven - Booking Confirmed',
+            message: `Dear ${guest.name},\n\nYour booking at ${room.name} has been CONFIRMED.\n\nDates: ${stay}\nTotal: ${formatInr(totalPrice)}\n\nWe look forward to welcoming you.\n\nWarm regards,\nBeyond Heaven Team`
+        }, 'manual booking confirmation');
     }
 
     res.status(201).json({ success: true, data: booking });
 });
 
-// @desc    Update booking status (Admin)
+// @desc    Update a booking (status, guest details, dates, price, room)
 // @route   PUT /api/bookings/:id
-// @access  Private (Admin)
-exports.updateBooking = asyncHandler(async (req, res, next) => {
-    const { status, advanceAmount, guest, guests, dates, totalPrice, source, mealPlan, roomId } = req.body;
+// @access  Private/Admin
+exports.updateBooking = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Booking not found' });
 
-    const booking = await Booking.findById(req.params.id).populate('room');
-    if (!booking) {
-        return res.status(404).json({ success: false, message: 'Booking not found' });
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
+
+    const body = req.body;
+    const previousStatus = booking.status;
+
+    if (body.status) booking.status = body.status;
+    if (body.advanceAmount !== undefined) booking.advanceAmount = body.advanceAmount;
+    // The register form sends `totalAmount`; older clients send `totalPrice`.
+    const total = body.totalPrice ?? body.totalAmount;
+    if (total !== undefined) booking.totalPrice = total;
+    if (body.source) booking.source = body.source;
+    if (body.mealPlan) booking.mealPlan = body.mealPlan;
+
+    for (const key of ['name', 'email', 'phone']) {
+        if (body.guest?.[key] !== undefined) booking.set(`guest.${key}`, body.guest[key]);
+    }
+    for (const key of ['adults', 'children', 'extraBeds']) {
+        if (body.guests?.[key] !== undefined) booking.set(`guests.${key}`, body.guests[key]);
     }
 
-    if (status) booking.status = status;
-    if (advanceAmount !== undefined) booking.advanceAmount = advanceAmount;
-    if (guest) booking.guest = { ...booking.guest, ...guest };
-    if (guests) booking.guests = { ...booking.guests, ...guests };
-    if (dates) booking.dates = { ...booking.dates, ...dates };
-    if (totalPrice !== undefined) booking.totalPrice = totalPrice;
-    if (source) booking.source = source;
-    if (mealPlan) booking.mealPlan = mealPlan;
-    if (roomId) booking.room = roomId;
+    // Accept both { dates: { checkIn, checkOut } } and top-level checkIn / checkOut.
+    const checkIn = body.dates?.checkIn ?? body.checkIn;
+    const checkOut = body.dates?.checkOut ?? body.checkOut;
+    if (checkIn) booking.set('dates.checkIn', checkIn);
+    if (checkOut) booking.set('dates.checkOut', checkOut);
+    if (nightsBetween(booking.dates.checkIn, booking.dates.checkOut) < 1) {
+        return res.status(400).json({ success: false, message: 'Check-out date must be after the check-in date.' });
+    }
+
+    if (body.roomId) {
+        const room = await Room.findById(body.roomId).select('_id');
+        if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
+        booking.room = room._id;
+    }
 
     await booking.save();
+    await booking.populate({ path: 'room', select: 'name type propertyId', populate: { path: 'propertyId', select: 'name' } });
 
-    // Send Email if Confirmed
-    if (status === 'confirmed') {
-        try {
-            if (booking.guest && booking.guest.email) {
-                await sendEmail({
-                    email: booking.guest.email,
-                    subject: 'BeyondHeaven - Booking Confirmed! 🌴',
-                    message: `Dear ${booking.guest.name},\n\nGreat news! Your stay at ${booking.room.name} has been CONFIRMED.\n\nDates: ${new Date(booking.dates.checkIn).toDateString()} - ${new Date(booking.dates.checkOut).toDateString()}\nTotal Paid: ₹${booking.totalPrice}\n\nWe look forward to welcoming you to paradise.\n\nWarm Regards,\nBeyondHeaven Team`
-                });
-            }
-        } catch (emailError) {
-            console.error('Confirmation Email failed:', emailError);
+    const statusChanged = body.status && body.status !== previousStatus;
+    if (statusChanged && booking.guest?.email) {
+        const roomName = booking.room?.name || 'Beyond Heaven';
+        const dates = `${formatDay(booking.dates.checkIn)} - ${formatDay(booking.dates.checkOut)}`;
+        if (booking.status === 'confirmed') {
+            queueEmail({
+                email: booking.guest.email,
+                subject: 'Beyond Heaven - Booking Confirmed',
+                message: `Dear ${booking.guest.name},\n\nGreat news! Your stay at ${roomName} has been CONFIRMED.\n\nDates: ${dates}\nTotal: ${formatInr(booking.totalPrice)}\n\nWe look forward to welcoming you.\n\nWarm regards,\nBeyond Heaven Team`
+            }, 'booking confirmation');
+        } else if (booking.status === 'cancelled') {
+            queueEmail({
+                email: booking.guest.email,
+                subject: 'Beyond Heaven - Booking Cancelled',
+                message: `Dear ${booking.guest.name},\n\nYour booking at ${roomName} for ${dates} has been CANCELLED.\n\nIf you did not request this cancellation or have any questions, please contact us.\n\nWarm regards,\nBeyond Heaven Team`
+            }, 'booking cancellation');
         }
     }
 
-    // Send Email if Cancelled
-    if (status === 'cancelled') {
-        try {
-            if (booking.guest && booking.guest.email) {
-                await sendEmail({
-                    email: booking.guest.email,
-                    subject: 'BeyondHeaven - Booking Cancelled',
-                    message: `Dear ${booking.guest.name},\n\nYour booking at ${booking.room.name} for dates ${new Date(booking.dates.checkIn).toDateString()} - ${new Date(booking.dates.checkOut).toDateString()} has been CANCELLED.\n\nIf you did not request this cancellation or have questions, please contact us immediately.\n\nWarm Regards,\nBeyondHeaven Team`
-                });
-            }
-        } catch (emailError) {
-            console.error('Cancellation Email failed:', emailError);
-        }
-    }
-
-    res.status(200).json({ success: true, data: booking });
+    res.json({ success: true, data: booking });
 });
 
-// @desc    Delete booking
+// @desc    Delete a booking
 // @route   DELETE /api/bookings/:id
-// @access  Private (Admin)
-exports.deleteBooking = asyncHandler(async (req, res, next) => {
-    const booking = await Booking.findById(req.params.id);
+// @access  Private/Admin
+exports.deleteBooking = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Booking not found' });
 
-    if (!booking) {
-        return res.status(404).json({ success: false, message: 'Booking not found' });
-    }
-
-    // Send Email before deletion (treating deletion as cancellation)
-    try {
-        if (booking.guest && booking.guest.email) {
-            await sendEmail({
-                email: booking.guest.email,
-                subject: 'BeyondHeaven - Booking Cancelled',
-                message: `Dear ${booking.guest.name},\n\nYour booking at ${booking.room ? booking.room.name : 'BeyondHeaven'} has been CANCELLED and removed from our system.\n\nDates: ${new Date(booking.dates.checkIn).toDateString()} - ${new Date(booking.dates.checkOut).toDateString()}\n\nWarm Regards,\nBeyondHeaven Team`
-            });
-        }
-    } catch (emailError) {
-        console.error('Deletion Cancellation Email failed:', emailError);
-    }
+    const booking = await Booking.findById(req.params.id).populate('room', 'name');
+    if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
 
     await booking.deleteOne();
 
-    res.status(200).json({ success: true, data: {} });
-});
-
-// @desc    Get all bookings
-// @route   GET /api/bookings
-// @access  Private (Admin)
-exports.getBookings = asyncHandler(async (req, res, next) => {
-    let query = {};
-    const { startDate, endDate, source } = req.query;
-
-    if (startDate && endDate) {
-        query['dates.checkIn'] = {
-            $gte: new Date(startDate),
-            $lte: new Date(endDate)
-        };
+    // Only tell the guest if this was a live, upcoming booking.
+    const upcoming = new Date(booking.dates.checkOut) >= todayUtc();
+    if (ACTIVE_STATUSES.includes(booking.status) && upcoming && booking.guest?.email) {
+        queueEmail({
+            email: booking.guest.email,
+            subject: 'Beyond Heaven - Booking Cancelled',
+            message: `Dear ${booking.guest.name},\n\nYour booking at ${booking.room?.name || 'Beyond Heaven'} for ${formatDay(booking.dates.checkIn)} - ${formatDay(booking.dates.checkOut)} has been CANCELLED.\n\nIf you have any questions, please contact us.\n\nWarm regards,\nBeyond Heaven Team`
+        }, 'booking deletion notice');
     }
 
-    if (source) {
-        query.source = source;
+    res.json({ success: true, data: {} });
+});
+
+// @desc    List bookings with optional filters
+// @route   GET /api/bookings
+// @access  Private/Admin
+exports.getBookings = asyncHandler(async (req, res) => {
+    const { startDate, endDate, source, search, propertyId, status } = req.validatedQuery || {};
+    const query = {};
+
+    if (startDate || endDate) {
+        query['dates.checkIn'] = {};
+        if (startDate) query['dates.checkIn'].$gte = startDate;
+        if (endDate) query['dates.checkIn'].$lt = addDays(endDate, 1);
+    }
+    if (source) query.source = source;
+    if (status) query.status = status;
+    if (search) {
+        const pattern = new RegExp(escapeRegex(search), 'i');
+        query.$or = [{ 'guest.name': pattern }, { 'guest.email': pattern }, { 'guest.phone': pattern }];
+    }
+    if (propertyId) {
+        const rooms = await Room.find({ propertyId }).select('_id').lean();
+        query.room = { $in: rooms.map((r) => r._id) };
     }
 
     const bookings = await Booking.find(query)
-        .populate({
-            path: 'room',
-            populate: {
-                path: 'propertyId'
-            }
-        })
-        .sort('-dates.checkIn');
+        .populate({ path: 'room', select: 'name type quantity propertyId', populate: { path: 'propertyId', select: 'name' } })
+        .sort('-createdAt')
+        .lean();
 
-    res.status(200).json({ success: true, count: bookings.length, data: bookings });
+    res.json({ success: true, count: bookings.length, data: bookings });
 });

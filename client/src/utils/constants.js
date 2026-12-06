@@ -14,7 +14,7 @@ export const FEATURES = [
     {
         icon: Compass,
         title: "Complete Seclusion",
-        description: "Designed for privacy, each residence is a standalone sanctuary, ensuring your peace remains broken only by the sound of the waves."
+        description: "Designed for privacy, each residence is a standalone sanctuary, ensuring your peace is broken only by birdsong and the whisper of the hills."
     },
     {
         icon: Mountain,

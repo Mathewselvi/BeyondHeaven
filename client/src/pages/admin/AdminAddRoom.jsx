@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useParams } from 'react-router-dom';
-import api, { getImageUrl } from '../../utils/api';
+import api, { getErrorMessage } from '../../utils/api';
+import { getImageUrl } from '../../utils/images';
 import { X, UploadCloud, Trash2, Star } from 'lucide-react';
 
 const AdminAddRoom = () => {
@@ -8,8 +9,8 @@ const AdminAddRoom = () => {
     const { id } = useParams();
     const isEditMode = !!id;
 
-    const [properties, setProperties] = useState([]);
     const [loading, setLoading] = useState(false);
+    const [uploading, setUploading] = useState(false);
     const [error, setError] = useState('');
 
     const [formData, setFormData] = useState({
@@ -32,7 +33,6 @@ const AdminAddRoom = () => {
         const fetchProperties = async () => {
             try {
                 const res = await api.get('/properties');
-                setProperties(res.data.data);
 
                 // Auto-select the first property (Main Resort)
                 if (res.data.data.length > 0) {
@@ -83,6 +83,7 @@ const AdminAddRoom = () => {
 
     const handleFileChange = async (e) => {
         const files = Array.from(e.target.files);
+        e.target.value = ''; // allow choosing the same file again
         if (files.length === 0) return;
 
         const uploadData = new FormData();
@@ -91,12 +92,9 @@ const AdminAddRoom = () => {
         });
 
         try {
-            setLoading(true);
-            const res = await api.post('/upload', uploadData, {
-                headers: {
-                    'Content-Type': 'multipart/form-data'
-                }
-            });
+            setUploading(true);
+            setError('');
+            const res = await api.post('/upload', uploadData, { timeout: 5 * 60 * 1000 });
 
             // Append new URLs to existing images
             setFormData(prev => ({
@@ -104,10 +102,9 @@ const AdminAddRoom = () => {
                 image: [...prev.image, ...res.data.data]
             }));
         } catch (err) {
-            console.error(err);
-            alert('Image upload failed');
+            setError(getErrorMessage(err, 'Image upload failed'));
         } finally {
-            setLoading(false);
+            setUploading(false);
         }
     };
 
@@ -116,10 +113,12 @@ const AdminAddRoom = () => {
         setLoading(true);
 
         try {
+            const { amenities, image, ...fields } = formData;
             const payload = {
-                ...formData,
-                features: formData.amenities.split(',').map(s => s.trim()).filter(Boolean),
-                images: formData.image // Already an array of URLs
+                ...fields,
+                priceExtraBed: fields.priceExtraBed === '' ? 0 : fields.priceExtraBed,
+                features: amenities.split(',').map(s => s.trim()).filter(Boolean),
+                images: image
             };
 
             if (isEditMode) {
@@ -129,8 +128,8 @@ const AdminAddRoom = () => {
             }
             navigate('/admin/rooms');
         } catch (err) {
-            console.error(err);
-            setError(err.response?.data?.message || `Failed to ${isEditMode ? 'update' : 'create'} room`);
+            setError(getErrorMessage(err, `Failed to ${isEditMode ? 'update' : 'create'} room`));
+            window.scrollTo({ top: 0, behavior: 'smooth' });
         } finally {
             setLoading(false);
         }
@@ -150,40 +149,40 @@ const AdminAddRoom = () => {
                 </div>
 
                 <div className="p-6 md:p-8">
-                    {error && <div className="bg-red-50 text-red-600 p-3 mb-6 rounded-lg text-sm border border-red-100">{error}</div>}
+                    {error && <div className="bg-red-50 text-red-600 p-3 mb-6 rounded-lg text-sm border border-red-100" role="alert">{error}</div>}
 
                     <form onSubmit={handleSubmit} className="space-y-5">
                         <div>
                             <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Room Name</label>
-                            <input name="name" value={formData.name} onChange={handleChange} className="input-field" placeholder="e.g. Superior Room" />
+                            <input name="name" required maxLength={100} value={formData.name} onChange={handleChange} className="input-field" placeholder="e.g. Superior Room" />
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                             <div>
                                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">CP Price (Base) (₹)</label>
-                                <input name="price" type="number" value={formData.price} onChange={handleChange} className="input-field" placeholder="0.00" />
+                                <input name="price" type="number" min="0" required value={formData.price} onChange={handleChange} className="input-field" placeholder="0.00" />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">EP Price (Room Only) (₹)</label>
-                                <input name="priceEP" type="number" value={formData.priceEP} onChange={handleChange} className="input-field" placeholder="0.00" />
+                                <input name="priceEP" type="number" min="0" required value={formData.priceEP} onChange={handleChange} className="input-field" placeholder="0.00" />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">MAP Price (Breakfast+Meal) (₹)</label>
-                                <input name="priceMAP" type="number" value={formData.priceMAP} onChange={handleChange} className="input-field" placeholder="0.00" />
+                                <input name="priceMAP" type="number" min="0" required value={formData.priceMAP} onChange={handleChange} className="input-field" placeholder="0.00" />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Extra Bed Price (₹)</label>
-                                <input name="priceExtraBed" type="number" value={formData.priceExtraBed} onChange={handleChange} className="input-field" placeholder="0.00" />
+                                <input name="priceExtraBed" type="number" min="0" value={formData.priceExtraBed} onChange={handleChange} className="input-field" placeholder="0.00" />
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Quantity</label>
-                                <input name="quantity" type="number" value={formData.quantity} onChange={handleChange} className="input-field" placeholder="1" />
+                                <input name="quantity" type="number" min="1" required value={formData.quantity} onChange={handleChange} className="input-field" placeholder="1" />
                             </div>
                         </div>
 
                         <div>
                             <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Capacity (Persons)</label>
-                            <input name="maxGuests" type="number" value={formData.maxGuests} onChange={handleChange} className="input-field" placeholder="2" />
+                            <input name="maxGuests" type="number" min="1" required value={formData.maxGuests} onChange={handleChange} className="input-field" placeholder="2" />
                         </div>
 
                         <div>
@@ -203,7 +202,7 @@ const AdminAddRoom = () => {
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                                 {Array.isArray(formData.image) && formData.image.map((imgUrl, index) => (
                                     <div key={index} className={`relative group aspect-square bg-gray-100 rounded-lg overflow-hidden border ${index === 0 ? 'border-primary ring-2 ring-primary/20' : 'border-gray-200'}`}>
-                                        <img src={getImageUrl(imgUrl)} alt={`Room ${index + 1}`} className="w-full h-full object-cover" />
+                                        <img src={getImageUrl(imgUrl)} alt={`Room ${index + 1}`} loading="lazy" className="w-full h-full object-cover" />
 
                                         {/* Cover Badge */}
                                         {index === 0 && (
@@ -246,24 +245,25 @@ const AdminAddRoom = () => {
                                 {/* Upload Button */}
                                 <label className="flex flex-col items-center justify-center aspect-square border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-black hover:bg-gray-50 transition-colors group">
                                     <div className="flex flex-col items-center justify-center pt-5 pb-6 text-center px-2">
-                                        <UploadCloud size={24} className="text-gray-400 group-hover:text-black mb-2 transition-colors" />
-                                        <p className="text-[10px] text-gray-500 font-medium">Click to upload</p>
+                                        <UploadCloud size={24} className={`text-gray-400 group-hover:text-black mb-2 transition-colors ${uploading ? 'animate-pulse' : ''}`} />
+                                        <p className="text-[10px] text-gray-500 font-medium">{uploading ? 'Uploading & optimising…' : 'Click to upload'}</p>
                                     </div>
                                     <input
                                         type="file"
                                         multiple
-                                        accept="image/*"
+                                        accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
                                         className="hidden"
+                                        disabled={uploading}
                                         onChange={handleFileChange}
                                     />
                                 </label>
                             </div>
-                            <p className="text-[10px] text-gray-400">Supported formats: JPG, PNG, WebP. No size limit.</p>
+                            <p className="text-[10px] text-gray-400">JPG, PNG or WebP, up to 60 MB each. Photos are resized and optimised automatically. The first photo is the cover.</p>
                         </div>
 
                         <div className="pt-6 flex justify-end gap-3 border-t border-gray-50 mt-6">
                             <Link to="/admin/rooms" className="px-6 py-2.5 text-gray-500 font-medium hover:text-black transition-colors">Cancel</Link>
-                            <button type="submit" disabled={loading} className="btn-primary px-8 py-2.5 rounded-lg shadow-lg shadow-black/20">
+                            <button type="submit" disabled={loading || uploading} className="btn-primary px-8 py-2.5 rounded-lg shadow-lg shadow-black/20 disabled:opacity-60">
                                 {loading ? 'Saving...' : (isEditMode ? 'Update Room' : 'Save Room')}
                             </button>
                         </div>

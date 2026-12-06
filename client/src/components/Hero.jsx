@@ -1,105 +1,102 @@
-import { motion, AnimatePresence } from 'framer-motion';
-import { useState, useEffect } from 'react';
-import api, { getServerUrl } from '../utils/api';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { pageContentQuery } from '../lib/queries';
+import useHydrated from '../hooks/useHydrated';
+import { getImageUrl, getUploadVariant } from '../utils/images';
+import ResponsiveImage from './ResponsiveImage';
+import MultilineText from './MultilineText';
+
+const SLIDE_MS = 6000;
+
+function prefersLightweightMedia() {
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    return Boolean(media || navigator.connection?.saveData);
+}
 
 const Hero = () => {
-    const [content, setContent] = useState(null);
-    const [currentSlide, setCurrentSlide] = useState(0);
+    const { data } = useQuery(pageContentQuery('home'));
+    const hero = data?.hero;
+    const hydrated = useHydrated();
 
-    const serverUrl = getServerUrl();
+    const slides = (hero?.images || []).filter(Boolean);
+    const isSlideshow = hero?.type === 'slideshow' && slides.length > 1;
+    const videoUrl = hero?.type === 'video' && hero.videoUrl ? getImageUrl(hero.videoUrl) : '';
+
+    const [{ slide, previous }, setSlides] = useState({ slide: 0, previous: null });
+    const [videoReady, setVideoReady] = useState(false);
+    // Reduced motion / data saver: keep the still image (read only in the browser).
+    const lightweight = hydrated && prefersLightweightMedia();
 
     useEffect(() => {
-        const fetchContent = async () => {
-            try {
-                const res = await api.get('/content/home');
-                const heroData = res.data.data.find(c => c.section === 'hero');
-                if (heroData) {
-                    setContent(heroData);
-                }
-            } catch (err) {
-                console.error("Failed to load hero content", err);
-            }
-        };
-        fetchContent();
-    }, []);
+        if (!isSlideshow || lightweight) return undefined;
+        const timer = setInterval(() => {
+            setSlides((state) => ({ previous: state.slide, slide: (state.slide + 1) % slides.length }));
+        }, SLIDE_MS);
+        return () => clearInterval(timer);
+    }, [isSlideshow, lightweight, slides.length]);
 
-    // Slideshow logic
-    useEffect(() => {
-        if (content?.type === 'slideshow' && content.images?.length > 1) {
-            const interval = setInterval(() => {
-                setCurrentSlide((prev) => (prev + 1) % content.images.length);
-            }, 5000);
-            return () => clearInterval(interval);
-        }
-    }, [content]);
-
-    // Fallback if no content loaded yet or error
-    if (!content) return (
-        <div className="relative h-screen w-full bg-secondary flex items-center justify-center">
-            <div className="absolute inset-0 bg-black/40 z-10" />
-            <img src="/royal-villa.jpg" alt="Hero" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
-        </div>
-    );
+    // Only the current, outgoing and next slide are in the page: the rest load later.
+    const visible = new Set([slide, previous, isSlideshow ? (slide + 1) % slides.length : null]);
+    const showVideo = hydrated && videoUrl && !lightweight;
 
     return (
-        <div className="relative h-screen w-full overflow-hidden bg-secondary">
-            {/* Background Content */}
-            <div className="absolute inset-0 bg-secondary">
-                {content.type === 'video' && content.videoUrl ? (
-                    <video
-                        src={`${serverUrl}${content.videoUrl}`}
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                        className="w-full h-full object-cover object-center opacity-70"
-                    />
-                ) : (
-                    <AnimatePresence mode='wait'>
-                        <motion.img
-                            key={currentSlide}
-                            src={content.images && content.images.length > 0 ? `${serverUrl}${content.images[currentSlide]}` : '/royal-villa.jpg'}
-                            onError={(e) => {
-                                e.target.onerror = null;
-                                e.target.src = '/royal-villa.jpg';
-                            }}
-                            initial={{ opacity: 0, scale: 1.1 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{
-                                opacity: { duration: 1.5 },
-                                scale: { duration: 7, ease: "linear" }
-                            }}
-                            className="absolute inset-0 w-full h-full object-cover object-center opacity-70"
+        <section className="h-hero relative min-h-[560px] w-full overflow-hidden bg-secondary" aria-label="Welcome to Beyond Heaven">
+            <div className="absolute inset-0">
+                {slides.length > 0 ? (
+                    slides.map((image, index) => (visible.has(index) ? (
+                        <ResponsiveImage
+                            key={image}
+                            src={image}
+                            alt={index === 0 ? 'Beyond Heaven resort in the hills of Munnar' : ''}
+                            sizes="100vw"
+                            priority={index === 0}
+                            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-[1500ms] ${index === slide ? 'opacity-70' : 'opacity-0'}`}
                         />
-                    </AnimatePresence>
+                    ) : null))
+                ) : (
+                    <ResponsiveImage
+                        photo="royal-villa"
+                        alt="Infinity pool overlooking the misty valleys of Munnar"
+                        sizes="100vw"
+                        priority
+                        blur
+                        className="absolute inset-0 h-full w-full object-cover opacity-70"
+                    />
+                )}
+
+                {showVideo && (
+                    <video
+                        src={videoUrl}
+                        poster={slides[0] ? getUploadVariant(slides[0], 1600) || getImageUrl(slides[0]) : undefined}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        preload="auto"
+                        aria-hidden="true"
+                        onCanPlay={() => setVideoReady(true)}
+                        className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ${videoReady ? 'opacity-70' : 'opacity-0'}`}
+                    />
                 )}
                 <div className="absolute inset-0 bg-black/30" />
             </div>
 
-            {/* Content Overlay */}
-            <div className="relative h-full container-custom flex flex-col justify-center items-center text-center text-white pt-20">
-                <span className="text-primary font-bold tracking-[0.2em] uppercase text-sm md:text-base mb-4">
-                    {content.subtitle || "Welcome to Beyond Heaven"}
-                </span>
-
-                <h1 className="text-5xl md:text-7xl lg:text-8xl font-serif font-medium mb-6 leading-tight">
-                    {content.title ? (
-                        <span dangerouslySetInnerHTML={{ __html: content.title.replace(/\n/g, '<br/>') }} />
-                    ) : (
-                        <>Experience <br /> <span className="italic">Ethereal</span> Luxury</>
-                    )}
+            <div className="container-custom relative flex h-full flex-col items-center justify-center pt-20 text-center text-white">
+                <p className="mb-4 animate-fade-up text-sm font-bold uppercase tracking-[0.2em] text-primary md:text-base">
+                    {hero?.subtitle || 'Luxury Resort · Munnar, Kerala'}
+                </p>
+                <h1 className="mb-6 animate-fade-up font-serif text-5xl font-medium leading-tight [animation-delay:150ms] md:text-7xl lg:text-8xl">
+                    {hero?.title ? <MultilineText text={hero.title} /> : <>Experience <br /> <span className="italic">Ethereal</span> Luxury</>}
                 </h1>
-
-                <p className="text-gray-300 max-w-xl text-lg md:text-xl font-light leading-relaxed mb-10">
-                    {content.description || "Discover a sanctuary where nature meets architecture. Unwind in our exclusive villas designed for the seeking soul."}
+                <p className="mb-10 max-w-xl animate-fade-up text-lg font-light leading-relaxed text-gray-200 [animation-delay:300ms] md:text-xl">
+                    {hero?.description || 'Discover a sanctuary where nature meets architecture. Unwind in our exclusive villas designed for the seeking soul.'}
                 </p>
 
-                <div className="animate-bounce absolute bottom-10">
-                    <div className="w-[1px] h-16 bg-gradient-to-b from-transparent to-white/50 mx-auto" />
+                <div className="absolute bottom-10 animate-bounce motion-reduce:animate-none" aria-hidden="true">
+                    <div className="mx-auto h-16 w-px bg-gradient-to-b from-transparent to-white/50" />
                 </div>
             </div>
-        </div>
+        </section>
     );
 };
 

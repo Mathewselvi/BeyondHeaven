@@ -1,57 +1,84 @@
 const nodemailer = require('nodemailer');
 
-const sendEmail = async (options) => {
-    // 1. Create Transporter
-    // For DEV, we can use Ethereal (fake SMTP) if no real process.env credentials
-    // For now, I'll setup a basic transporter structure expecting ENV or use console.log mock if missing
+let transporterPromise = null;
 
-    // Using Ethereal for testing if no env vars
-    let transporter;
-
+function createTransporter() {
     if (process.env.SMTP_HOST) {
-        transporter = nodemailer.createTransport({
+        const port = Number(process.env.SMTP_PORT) || 587;
+        return Promise.resolve(nodemailer.createTransport({
             host: process.env.SMTP_HOST,
-            port: parseInt(process.env.SMTP_PORT),
-            secure: process.env.SMTP_PORT == 465, // true for 465, false for other ports
+            port,
+            secure: port === 465,
+            pool: true, // reuse one SMTP connection instead of a new handshake per email
+            maxConnections: 2,
             auth: {
                 user: process.env.SMTP_EMAIL,
                 pass: process.env.SMTP_PASSWORD
             },
             tls: {
-                rejectUnauthorized: false // Helps with some network/cert issues
+                // Certificates are verified by default. Only set
+                // SMTP_TLS_REJECT_UNAUTHORIZED=false for a server with a self-signed certificate.
+                rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false'
             }
-        });
-    } else {
-        // Fallback to Ethereal
-        const testAccount = await nodemailer.createTestAccount();
-        transporter = nodemailer.createTransport({
+        }));
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+        return Promise.reject(new Error('SMTP_HOST is not configured; email is disabled.'));
+    }
+
+    // Local development without SMTP settings: use a throwaway Ethereal inbox.
+    return nodemailer.createTestAccount().then((account) => {
+        console.log('[email] Using Ethereal test inbox (no SMTP_HOST set).');
+        return nodemailer.createTransport({
             host: 'smtp.ethereal.email',
             port: 587,
             secure: false,
-            auth: {
-                user: testAccount.user,
-                pass: testAccount.pass
-            }
+            auth: { user: account.user, pass: account.pass }
         });
-        console.log('Using Ethereal Mail (Check console for Preview URL)');
-    }
+    });
+}
 
-    // 2. Define Email Options
-    const message = {
-        from: `${process.env.FROM_NAME || 'BeyondHeaven'} <${process.env.FROM_EMAIL || 'thebeyondheaven@gmail.com'}>`,
+function getTransporter() {
+    if (!transporterPromise) {
+        transporterPromise = createTransporter().catch((err) => {
+            transporterPromise = null; // allow a retry on the next email
+            throw err;
+        });
+    }
+    return transporterPromise;
+}
+
+/**
+ * Send an email and wait for the result.
+ * @param {{ email: string, subject: string, message: string, html?: string }} options
+ */
+async function sendEmail(options) {
+    const transporter = await getTransporter();
+    const info = await transporter.sendMail({
+        from: `${process.env.FROM_NAME || 'Beyond Heaven'} <${process.env.FROM_EMAIL || process.env.SMTP_EMAIL || 'thebeyondheaven@gmail.com'}>`,
         to: options.email,
         subject: options.subject,
         text: options.message,
-        html: options.html // Optional HTML version
-    };
+        html: options.html
+    });
 
-    // 3. Send Email
-    const info = await transporter.sendMail(message);
-
-    console.log('Message sent: %s', info.messageId);
     if (!process.env.SMTP_HOST) {
-        console.log('Preview URL: %s', nodemailer.getTestMessageUrl(info));
+        console.log('[email] Preview URL: %s', nodemailer.getTestMessageUrl(info));
     }
-};
+    return info;
+}
+
+/**
+ * Send an email in the background so the HTTP response is not held up by SMTP.
+ * Failures are logged, never thrown.
+ */
+function queueEmail(options, label = 'email') {
+    sendEmail(options).catch((err) => {
+        console.error(`[email] ${label} failed:`, err.message);
+    });
+}
 
 module.exports = sendEmail;
+module.exports.sendEmail = sendEmail;
+module.exports.queueEmail = queueEmail;

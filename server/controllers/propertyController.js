@@ -1,88 +1,62 @@
 const Property = require('../models/Property');
+const Room = require('../models/Room');
+const Booking = require('../models/Booking');
+const asyncHandler = require('../middleware/asyncHandler');
+const { isValidObjectId } = require('../utils/helpers');
 
-// @desc    Get all properties
+// The admin form sends phone/email at the top level; the schema keeps them in contactInfo.
+function toDocument(body) {
+    const { phone, email, ...rest } = body;
+    const doc = { ...rest };
+    if (phone !== undefined || email !== undefined) {
+        doc.contactInfo = { phone: phone ?? '', email: email ?? '' };
+    }
+    return doc;
+}
+
+const notFound = (res) => res.status(404).json({ success: false, message: 'Property not found' });
+
 // @route   GET /api/properties
-// @access  Public
-exports.getProperties = async (req, res, next) => {
-    try {
-        const properties = await Property.find();
-        res.status(200).json({ success: true, count: properties.length, data: properties });
-    } catch (err) {
-        next(err);
-    }
-};
+exports.getProperties = asyncHandler(async (req, res) => {
+    const properties = await Property.find().lean();
+    res.json({ success: true, count: properties.length, data: properties });
+});
 
-// @desc    Get single property
 // @route   GET /api/properties/:id
-// @access  Public
-exports.getProperty = async (req, res, next) => {
-    try {
-        const property = await Property.findById(req.params.id);
-        if (!property) {
-            return res.status(404).json({ success: false, message: 'Property not found' });
-        }
-        res.status(200).json({ success: true, data: property });
-    } catch (err) {
-        next(err);
-    }
-};
+exports.getProperty = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return notFound(res);
+    const property = await Property.findById(req.params.id).lean();
+    if (!property) return notFound(res);
+    res.json({ success: true, data: property });
+});
 
-// @desc    Create new property
-// @route   POST /api/properties
-// @access  Private (Admin)
-exports.createProperty = async (req, res, next) => {
-    try {
-        const property = await Property.create(req.body);
-        res.status(201).json({ success: true, data: property });
-    } catch (err) {
-        next(err);
-    }
-};
+// @route   POST /api/properties (admin)
+exports.createProperty = asyncHandler(async (req, res) => {
+    const property = await Property.create(toDocument(req.body));
+    res.status(201).json({ success: true, data: property });
+});
 
-// @desc    Update property
-// @route   PUT /api/properties/:id
-// @access  Private (Admin)
-exports.updateProperty = async (req, res, next) => {
-    try {
-        const property = await Property.findByIdAndUpdate(req.params.id, req.body, {
-            new: true,
-            runValidators: true
-        });
-        if (!property) {
-            return res.status(404).json({ success: false, message: 'Property not found' });
-        }
-        res.status(200).json({ success: true, data: property });
-    } catch (err) {
-        next(err);
-    }
-};
+// @route   PUT /api/properties/:id (admin)
+exports.updateProperty = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return notFound(res);
+    const property = await Property.findByIdAndUpdate(req.params.id, toDocument(req.body), {
+        new: true,
+        runValidators: true
+    });
+    if (!property) return notFound(res);
+    res.json({ success: true, data: property });
+});
 
-// @desc    Delete property
-// @route   DELETE /api/properties/:id
-// @access  Private (Admin)
-exports.deleteProperty = async (req, res, next) => {
-    try {
-        const property = await Property.findById(req.params.id);
-        if (!property) {
-            return res.status(404).json({ success: false, message: 'Property not found' });
-        }
+// @route   DELETE /api/properties/:id (admin) — also removes its rooms and their bookings
+exports.deleteProperty = asyncHandler(async (req, res) => {
+    if (!isValidObjectId(req.params.id)) return notFound(res);
+    const property = await Property.findById(req.params.id);
+    if (!property) return notFound(res);
 
-        // Delete associated rooms first
-        // Cascade Delete: Delete associated bookings then rooms
-        const Room = require('../models/Room');
-        const Booking = require('../models/Booking');
+    const rooms = await Room.find({ propertyId: property._id }).select('_id').lean();
+    await Booking.deleteMany({ room: { $in: rooms.map((r) => r._id) } });
+    await Room.deleteMany({ propertyId: property._id });
+    await property.deleteOne();
 
-        // Find all rooms for this property to delete their bookings
-        const rooms = await Room.find({ propertyId: req.params.id });
-        const roomIds = rooms.map(room => room._id);
-
-        await Booking.deleteMany({ room: { $in: roomIds } });
-        await Room.deleteMany({ propertyId: req.params.id });
-
-        await property.deleteOne();
-
-        res.status(200).json({ success: true, data: {} });
-    } catch (err) {
-        next(err);
-    }
-};
+    res.json({ success: true, data: {} });
+});

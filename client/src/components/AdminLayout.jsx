@@ -1,106 +1,95 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, CalendarDays, BedDouble, LogOut, Home, ClipboardList, Image, Mail, CalendarCheck, Menu, X } from 'lucide-react';
+import { LayoutDashboard, CalendarDays, BedDouble, LogOut, ClipboardList, Image, Mail, CalendarCheck, Settings, Menu, X } from 'lucide-react';
 import useAuthStore from '../store/authStore';
+import SEO from './SEO';
+import LoadingSpinner from './LoadingSpinner';
+
+const NAV_ITEMS = [
+    { path: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { path: '/admin/bookings', label: 'Bookings', icon: CalendarDays },
+    { path: '/admin/register', label: 'Register', icon: ClipboardList },
+    { path: '/admin/rooms', label: 'Inventory', icon: BedDouble },
+    { path: '/admin/content', label: 'Site Content', icon: Image },
+    { path: '/admin/messages', label: 'Messages', icon: Mail },
+    { path: '/admin/availability', label: 'Availability', icon: CalendarCheck },
+    { path: '/admin/settings', label: 'Settings', icon: Settings }
+];
 
 const AdminLayout = () => {
-    const { logout } = useAuthStore();
+    const admin = useAuthStore((state) => state.admin);
+    const logout = useAuthStore((state) => state.logout);
     const navigate = useNavigate();
-    const location = useLocation();
+    const { pathname } = useLocation();
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+    // Close the mobile sidebar after navigating.
+    const [sidebarPath, setSidebarPath] = useState(pathname);
+    if (sidebarPath !== pathname) {
+        setSidebarPath(pathname);
+        setIsSidebarOpen(false);
+    }
 
     const handleLogout = () => {
         logout();
         navigate('/admin/login');
     };
 
-    const navItems = [
-        { path: '/admin/dashboard', label: 'Dashboard', icon: <LayoutDashboard size={20} /> },
-        { path: '/admin/bookings', label: 'Bookings', icon: <CalendarDays size={20} /> },
-        { path: '/admin/register', label: 'Register', icon: <ClipboardList size={20} /> },
-        // { path: '/admin/properties', label: 'Properties', icon: <Home size={20} /> }, // Hidden for Single Resort Mode
-        { path: '/admin/rooms', label: 'Inventory', icon: <BedDouble size={20} /> },
-        { path: '/admin/content', label: 'Site Content', icon: <Image size={20} /> },
-        { path: '/admin/messages', label: 'Messages', icon: <Mail size={20} /> },
-        { path: '/admin/availability', label: 'Availability', icon: <CalendarCheck size={20} /> },
-    ];
-
-    const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
-
     return (
         <div className="flex min-h-screen bg-gray-50 font-sans">
-            {/* Mobile Header */}
-            {/* Mobile Header */}
-            <div className="md:hidden fixed top-0 w-full bg-secondary text-white z-50 flex items-center justify-between p-4 shadow-md">
-                <span className="font-serif font-bold text-lg tracking-wide text-primary">BEYOND MANAGER</span>
-                <button onClick={toggleSidebar} className="text-white hover:text-primary transition-colors">
+            <SEO title="Admin" path={pathname} noindex />
+            {/* Font for printed vouchers and registers; only loaded in the admin area. */}
+            <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800&display=swap" precedence="default" />
+
+            <div className="fixed top-0 z-50 flex w-full items-center justify-between bg-secondary p-4 text-white shadow-md md:hidden print:hidden">
+                <span className="font-serif text-lg font-bold tracking-wide text-primary">BEYOND MANAGER</span>
+                <button type="button" onClick={() => setIsSidebarOpen((open) => !open)} className="text-white transition-colors hover:text-primary" aria-label={isSidebarOpen ? 'Close menu' : 'Open menu'} aria-expanded={isSidebarOpen}>
                     {isSidebarOpen ? <X size={24} /> : <Menu size={24} />}
                 </button>
             </div>
 
-            {/* Sidebar Overlay (Mobile) */}
             {isSidebarOpen && (
-                <div
-                    className="fixed inset-0 bg-black/50 z-40 md:hidden backdrop-blur-sm"
-                    onClick={() => setIsSidebarOpen(false)}
-                />
+                <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm md:hidden" onClick={() => setIsSidebarOpen(false)} aria-hidden="true" />
             )}
 
-            {/* Sidebar Navigation */}
-            <aside className={`
-                fixed md:sticky md:top-0 md:h-screen inset-y-0 left-0 z-50 w-72 bg-secondary text-white transform transition-transform duration-300 ease-in-out border-r border-white/5
-                ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-                md:translate-x-0 flex flex-col h-full shadow-2xl
-            `}>
-                <div className="p-8 hidden md:block border-b border-white/5">
-                    <h2 className="text-3xl font-serif font-bold tracking-widest text-primary">BEYOND</h2>
-                    <p className="text-[10px] text-gray-400 uppercase tracking-[0.3em] mt-2 ml-1">MANAGER INTERFACE</p>
+            <aside className={`fixed inset-y-0 left-0 z-50 flex h-full w-72 transform flex-col border-r border-white/5 bg-secondary text-white shadow-2xl transition-transform duration-300 ease-in-out md:sticky md:top-0 md:h-screen md:translate-x-0 print:hidden ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                <div className="hidden border-b border-white/5 p-8 md:block">
+                    <p className="font-serif text-3xl font-bold tracking-widest text-primary">BEYOND</p>
+                    <p className="ml-1 mt-2 text-[10px] uppercase tracking-[0.3em] text-gray-400">Manager Interface</p>
                 </div>
 
-                <div className="mt-8 flex-1 overflow-y-auto px-4 space-y-2">
-                    {navItems.map((item) => {
-                        const isActive = location.pathname === item.path;
+                <nav className="mt-8 flex-1 space-y-2 overflow-y-auto px-4" aria-label="Admin">
+                    {NAV_ITEMS.map(({ path, label, icon: Icon }) => {
+                        const isActive = pathname === path || pathname.startsWith(`${path}/`);
                         return (
                             <Link
-                                key={item.path}
-                                to={item.path}
-                                onClick={() => setIsSidebarOpen(false)}
-                                className={`
-                                    group flex items-center gap-4 px-6 py-4 text-sm font-medium transition-all duration-300 rounded-lg relative overflow-hidden
-                                    ${isActive
-                                        ? 'text-primary bg-white/5 shadow-inner'
-                                        : 'text-gray-400 hover:text-white hover:bg-white/5'}
-                                `}
+                                key={path}
+                                to={path}
+                                aria-current={isActive ? 'page' : undefined}
+                                className={`group relative flex items-center gap-4 overflow-hidden rounded-lg px-6 py-4 text-sm font-medium transition-all duration-300 ${isActive ? 'bg-white/5 text-primary shadow-inner' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
                             >
-                                {isActive && (
-                                    <span className="absolute left-0 top-0 bottom-0 w-1 bg-primary rounded-r-full" />
-                                )}
-                                <span className={`transition-transform duration-300 ${isActive ? 'scale-110' : 'group-hover:scale-110'}`}>
-                                    {item.icon}
-                                </span>
-                                <span className="tracking-wide">
-                                    {item.label}
-                                </span>
+                                {isActive && <span className="absolute bottom-0 left-0 top-0 w-1 rounded-r-full bg-primary" />}
+                                <Icon size={20} className={`transition-transform duration-300 ${isActive ? 'scale-110' : 'group-hover:scale-110'}`} aria-hidden="true" />
+                                <span className="tracking-wide">{label}</span>
                             </Link>
                         );
                     })}
-                </div>
+                </nav>
 
-                <div className="p-6 border-t border-white/5">
-                    <button
-                        onClick={handleLogout}
-                        className="flex items-center gap-3 w-full px-6 py-4 text-sm font-medium text-gray-400 hover:text-red-400 hover:bg-red-500/5 rounded-lg transition-all duration-300 group"
-                    >
-                        <LogOut size={18} className="group-hover:-translate-x-1 transition-transform" />
+                <div className="border-t border-white/5 p-6">
+                    {admin?.email && <p className="mb-3 truncate px-6 text-xs text-gray-500" title={admin.email}>{admin.email}</p>}
+                    <button type="button" onClick={handleLogout} className="group flex w-full items-center gap-3 rounded-lg px-6 py-4 text-sm font-medium text-gray-400 transition-all duration-300 hover:bg-red-500/5 hover:text-red-400">
+                        <LogOut size={18} className="transition-transform group-hover:-translate-x-1" aria-hidden="true" />
                         <span className="tracking-wide">Logout</span>
                     </button>
                 </div>
             </aside>
 
-            {/* Main Content */}
-            <main className="flex-1 overflow-x-hidden pt-16 md:pt-0">
-                <div className="p-4 md:p-8 max-w-7xl mx-auto min-h-screen">
-                    <Outlet />
+            <main className="flex-1 overflow-x-hidden bg-white pt-16 md:pt-0 print:overflow-visible print:pt-0">
+                <div className="mx-auto min-h-screen max-w-7xl p-4 md:p-8 print:min-h-0 print:p-0">
+                    <Suspense fallback={<LoadingSpinner />}>
+                        <Outlet />
+                    </Suspense>
                 </div>
             </main>
         </div>
