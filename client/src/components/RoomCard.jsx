@@ -14,7 +14,7 @@ export default function RoomCard({ room, query = '', headingLevel: Heading = 'h3
                 {image ? (
                     <ResponsiveImage
                         src={image}
-                        alt=""
+                        alt={room.name}
                         sizes="(min-width: 1024px) 400px, (min-width: 768px) 50vw, 100vw"
                         className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                     />

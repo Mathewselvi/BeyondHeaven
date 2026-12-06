@@ -9,7 +9,7 @@ import App from './App';
 import AppProviders from './AppProviders';
 import { SeoCollectorContext } from './seo/collector';
 import { createQueryClient } from './lib/queryClient';
-import { settingsQuery, pageContentQuery, roomsQuery } from './lib/queries';
+import { settingsQuery, pageContentQuery, roomsQuery, roomQuery } from './lib/queries';
 import { preloadRoute } from './routes';
 
 export { renderSeoHtml, siteJsonLd, buildSeo, safeJson } from './seo/meta';
@@ -25,6 +25,16 @@ export const PRERENDER_ROUTES = [
     { path: '/contact', file: 'contact.html', queries: () => [settingsQuery()] },
     { path: '/terms', file: 'terms.html', queries: () => [settingsQuery()] }
 ];
+
+/** Room page files live in their own folder so no `rooms/` folder clashes with rooms.html. */
+export const ROOM_PAGES_DIR = '_rooms';
+
+/** A room's own page. public/.htaccess serves /rooms/<id> from _rooms/<id>.html. */
+export const roomRoute = (room) => ({
+    path: `/rooms/${room._id}`,
+    file: `${ROOM_PAGES_DIR}/${room._id}.html`,
+    queries: () => [settingsQuery(), roomQuery(room._id)]
+});
 
 async function streamToString(stream) {
     const chunks = [];

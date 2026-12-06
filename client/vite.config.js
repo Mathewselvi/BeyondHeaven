@@ -5,7 +5,8 @@ import react from '@vitejs/plugin-react';
 
 /**
  * `vite preview` serves the build the same way public/.htaccess does on the
- * live server: /about -> about.html, unknown paths -> spa.html.
+ * live server: /about -> about.html, /rooms/<id> -> _rooms/<id>.html,
+ * unknown paths -> spa.html.
  */
 function previewLikeProduction() {
     return {
@@ -16,7 +17,8 @@ function previewLikeProduction() {
                 const url = new URL(req.url, 'http://localhost');
                 if (path.extname(url.pathname)) return next();
                 const clean = url.pathname.replace(/\/+$/, '') || '/';
-                const page = clean === '/' ? 'index.html' : `${clean.slice(1)}.html`;
+                const room = clean.match(/^\/rooms\/([a-f\d]{24})$/i);
+                const page = room ? `_rooms/${room[1]}.html` : clean === '/' ? 'index.html' : `${clean.slice(1)}.html`;
                 const file = fs.existsSync(path.join(dist, page)) ? page : 'spa.html';
                 if (fs.existsSync(path.join(dist, file))) req.url = `/${file}${url.search}`;
                 return next();

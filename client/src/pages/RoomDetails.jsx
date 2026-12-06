@@ -87,7 +87,9 @@ function RoomView({ id }) {
         );
     }
 
-    if (isError) {
+    // Only when there is nothing to show: a failed background refresh keeps the
+    // room (e.g. the prerendered one) on screen.
+    if (isError && !room) {
         return (
             <div className="flex min-h-screen flex-col items-center justify-center gap-6 px-4 pt-24 text-center" role="alert">
                 <h1 className="font-serif text-3xl text-secondary">We couldn&apos;t load this room</h1>
@@ -158,7 +160,7 @@ function RoomView({ id }) {
                         className="group relative hidden cursor-zoom-in overflow-hidden md:block"
                         aria-label={`Open photo ${idx + 2} of ${room.name}`}
                     >
-                        <ResponsiveImage src={img} alt="" sizes="25vw" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
+                        <ResponsiveImage src={img} alt={`${room.name}, photo ${idx + 2}`} sizes="25vw" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
                         <span className="absolute inset-0 bg-black/10 transition-colors group-hover:bg-transparent" />
                         {idx === 3 && images.length > 5 && (
                             <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-lg font-medium text-white">+{images.length - 5} more</span>

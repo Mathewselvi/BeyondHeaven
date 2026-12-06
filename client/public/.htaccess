@@ -12,6 +12,13 @@ ErrorDocument 404 /spa.html
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^(.+)/$ /$1 [R=301,L]
 
+  # Room pages: /rooms/<id> -> _rooms/<id>.html, written by the build for every
+  # room. This must come before the next rule: for /rooms/<id> the server
+  # reports the file as "rooms" (rooms.html exists), so that rule would look for
+  # rooms/<id>.html and answer 404. A room added since the last build has no file
+  # yet and also answers 404 (spa.html still shows it) until the site is rebuilt.
+  RewriteRule ^rooms/([a-fA-F0-9]{24})$ /_rooms/$1.html [L]
+
   # Prerendered pages: /about -> about.html (the address bar keeps /about)
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME}.html -f
@@ -24,8 +31,8 @@ ErrorDocument 404 /spa.html
   RewriteCond %{REQUEST_URI} \.[A-Za-z0-9]{1,10}$
   RewriteRule ^ - [L]
 
-  # Everything else (rooms/<id>, search, checkout, admin, unknown pages) is
-  # rendered in the browser.
+  # Everything else (search, checkout, admin, unknown pages) is rendered in the
+  # browser.
   RewriteRule ^ spa.html [L]
 </IfModule>
 
